@@ -54,12 +54,14 @@
   }
   function listedChat(title) {
     if (location.origin !== origins.max || [...document.querySelectorAll(dialogs)].some(visible)) return null;
-    const listSelectors = 'aside,nav,[role="navigation"],[role="listbox"],[class*="chat-list"],[class*="chatList"],[class*="ChatList"],[class*="sidebar"],[class*="Sidebar"]';
-    const itemSelectors = 'a,button,[role="button"],[role="link"],[role="option"],[data-chat-id],[class*="chat-item"],[class*="chatItem"],[class*="ChatItem"]';
+    const chatLists = '[role="listbox"],[class*="chat-list"],[class*="chatList"],[class*="ChatList"]';
+    const sidebars = 'aside,nav,[role="navigation"],[class*="sidebar"],[class*="Sidebar"]';
+    const chatItems = '[role="option"],[data-chat-id],[data-peer-id],[class*="chat-item"],[class*="chatItem"],[class*="ChatItem"]';
+    const itemSelectors = 'a,button,[role="button"],[role="link"],'+chatItems;
     const expected = normal(title);
     const candidates = [...document.querySelectorAll(itemSelectors)].filter(item => {
-      const list = item.closest(listSelectors);
-      if (!list || !visible(item)) return false;
+      const list = item.closest(chatLists) || (item.matches(chatItems) && item.closest(sidebars));
+      if (!list || !visible(item) || item.matches('[type="submit"],[aria-haspopup]')) return false;
       const area = list.getBoundingClientRect();
       if (area.left > innerWidth * .15 || area.right > innerWidth * .56) return false;
       if (item.tagName === 'A' && new URL(item.href, location.href).origin !== origins.max) return false;

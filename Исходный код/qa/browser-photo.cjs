@@ -9,7 +9,7 @@ const {randomBytes}=require('node:crypto');
 
 const prefix='/parallel-photo/v1/';
 const markup=(type,title)=>`<!doctype html><meta charset="utf-8">
-<aside style="background:#ddd;width:260px;position:absolute;height:100%;left:0;top:0"><button id="school">Чат школы</button></aside>
+<aside class="chat-list" style="background:#ddd;width:260px;position:absolute;height:100%;left:0;top:0"><button id="school">Чат школы</button></aside>
 <header style="position:absolute;top:0;left:265px;right:0;height:58px"><span>${title}</span></header>
 <div style="position:absolute;bottom:25px;left:280px;right:20px"><div role="textbox" contenteditable="true" style="border:1px solid;height:36px"></div>
 ${type==='max'?'<input type="file" accept="image/jpeg,image/png,video/mp4" hidden>':''}
