@@ -52,6 +52,23 @@
         normal(editor.value ?? editor.innerText) || editor.querySelector('img')) return { state: 'busy' };
     return { state: 'ready', editor };
   }
+  function listedChat(title) {
+    if (location.origin !== origins.max || [...document.querySelectorAll(dialogs)].some(visible)) return null;
+    const listSelectors = 'aside,nav,[role="navigation"],[role="listbox"],[class*="chat-list"],[class*="chatList"],[class*="ChatList"],[class*="sidebar"],[class*="Sidebar"]';
+    const itemSelectors = 'a,button,[role="button"],[role="link"],[role="option"],[data-chat-id],[class*="chat-item"],[class*="chatItem"],[class*="ChatItem"]';
+    const expected = normal(title);
+    const candidates = [...document.querySelectorAll(itemSelectors)].filter(item => {
+      const list = item.closest(listSelectors);
+      if (!list || !visible(item)) return false;
+      const area = list.getBoundingClientRect();
+      if (area.left > innerWidth * .15 || area.right > innerWidth * .56) return false;
+      if (item.tagName === 'A' && new URL(item.href, location.href).origin !== origins.max) return false;
+      const text = item.innerText || '';
+      return [item.title, item.getAttribute('aria-label'), ...text.split('\n'), text].some(value => normal(value) === expected);
+    });
+    const outer = candidates.filter(item => !candidates.some(other => other !== item && other.contains(item)));
+    return outer.length === 1 ? outer[0] : null;
+  }
   function photoInput(editor) {
     let container = editor.parentElement;
     for (let distance = 0; container && distance < 5; distance++, container = container.parentElement) {
@@ -116,6 +133,12 @@
     if (sender.id !== chrome.runtime.id) return false;
     if (message?.action === 'inspect') {
       respond(locate(message.service, message.title).state);
+      return false;
+    }
+    if (message?.action === 'listed-chat' || message?.action === 'open-listed-chat') {
+      const item = listedChat(message.title);
+      if (item && message.action === 'open-listed-chat' && document.hasFocus()) item.click();
+      respond(!!item);
       return false;
     }
     if (message?.action !== 'attach' || typeof message.data !== 'string') return false;

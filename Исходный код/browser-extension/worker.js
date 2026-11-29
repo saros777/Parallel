@@ -70,6 +70,24 @@ async function prepare(draft) {
     if (state === 'ready' || state === 'busy') matches.push({ tab, state });
     if (matches.length > 1) return 'ambiguous';
   }
+  if (!matches.length && sharedAddress) {
+    const found = [];
+    for (const tab of candidates) {
+      const listed = await contact(tab.id, { action: 'listed-chat', title: draft.title }).catch(() => false);
+      if (listed) found.push(tab);
+      if (found.length > 1) return 'ambiguous';
+    }
+    if (found.length === 1) {
+      const [tab] = found;
+      await focus(tab);
+      await contact(tab.id, { action: 'open-listed-chat', title: draft.title });
+      for (let attempt = 0; attempt < 12 && !matches.length; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 300));
+        const state = await inspect(tab, draft.service, draft.title);
+        if (state === 'ready' || state === 'busy') matches.push({ tab, state });
+      }
+    }
+  }
   if (!matches.length && !sharedAddress && candidates.length === 1) {
     const [tab] = candidates;
     await focus(tab);

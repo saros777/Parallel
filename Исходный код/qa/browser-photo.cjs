@@ -9,13 +9,14 @@ const {randomBytes}=require('node:crypto');
 
 const prefix='/parallel-photo/v1/';
 const markup=(type,title)=>`<!doctype html><meta charset="utf-8">
-<div style="background:#ddd;width:260px;position:absolute;height:100%;left:0;top:0">Диалоги · Чат школы</div>
+<aside style="background:#ddd;width:260px;position:absolute;height:100%;left:0;top:0"><button id="school">Чат школы</button></aside>
 <header style="position:absolute;top:0;left:265px;right:0;height:58px"><span>${title}</span></header>
 <div style="position:absolute;bottom:25px;left:280px;right:20px"><div role="textbox" contenteditable="true" style="border:1px solid;height:36px"></div>
 ${type==='max'?'<input type="file" accept="image/jpeg,image/png,video/mp4" hidden>':''}
 <button id="send">Отправить</button></div>
 <script>
  window.sent=0;
+ document.getElementById('school').onclick=()=>document.querySelector('header span').textContent='Чат школы';
  document.getElementById('send').onclick=()=>window.sent++;
  function preview(photo) {
   if(!photo)return;
@@ -101,6 +102,10 @@ const name='Расписание Классы 2026-11-17.jpg';
   assert.deepEqual(await max.evaluate(()=>window.received),{name,mime:'image/jpeg',size});
   assert.equal(await max.evaluate(()=>window.sent),0);
   assert.equal(await issue('max'),'busy');
+  await max.reload();
+  await max.locator('header span').evaluate(el=>el.textContent='Другой открытый чат');
+  assert.equal(await issue('max'),'attached');
+  assert.equal(await max.locator('header span').textContent(),'Чат школы');
   await max.close();
   assert.equal(await issue('telegram'),'attached');
   const telegram=browser.pages().find(page=>page.url()===destination.telegram.url);
