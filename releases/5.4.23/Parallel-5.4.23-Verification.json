@@ -1,0 +1,111 @@
+{
+  "version": "5.4.23",
+  "sourceCommit": "031b92536ea3b9e09a4f19cb6e9f3d07455b4ddf",
+  "os": "Microsoft Windows NT 10.0.26100.0",
+  "installerFormat": "Windows Installer MSI",
+  "installerScripts": "none",
+  "applicationSignature": "NotSigned: no publisher code-signing certificate provided",
+  "sampleSubmission": "disabled; antivirus remains active",
+  "originalDetection": "5.1: Trojan:Win32/Wacatac.B!ml; cause unconfirmed; installer withdrawn",
+  "checks": {
+    "defenderInstallerAndExecutables": "passed; files retain Internet zone mark",
+    "msiInstallAndInstalledPayloadScan": "passed",
+    "secondInstanceDocumentRequest": "passed; second process exited, first window activated the queued document",
+    "firstInstalledLaunch": {
+      "elapsedMs": 9009,
+      "stateJSONBytes": 1367009,
+      "stateIPCBytes": 154300,
+      "stateReadMs": 5,
+      "observedReadyMs": 9328,
+      "statePackMs": 2,
+      "frontend": {
+        "bootMs": 910.5,
+        "domReadyMs": 1251.2999999999884,
+        "fetchMs": 39.79999999998836,
+        "jsonMs": 202.09999999997672,
+        "normalizeMs": 1.7000000000116415,
+        "renderMs": 97.20000000001164,
+        "renderSignal": "animation-frame",
+        "signalMs": 1558.5999999999767,
+        "visibility": "visible"
+      }
+    },
+    "regularLaunch": {
+      "elapsedMs": 1066,
+      "stateJSONBytes": 1367009,
+      "stateIPCBytes": 154300,
+      "stateReadMs": 161,
+      "observedReadyMs": 1267,
+      "statePackMs": 5,
+      "frontend": {
+        "bootMs": 147.79999999998836,
+        "domReadyMs": 405.70000000001164,
+        "fetchMs": 186.79999999998836,
+        "jsonMs": 2.900000000023283,
+        "normalizeMs": 0.7999999999883585,
+        "renderMs": 67.40000000002328,
+        "renderSignal": "animation-frame",
+        "signalMs": 651.2000000000116,
+        "visibility": "visible"
+      }
+    },
+    "applicationZipDefenderScan": "passed; portable archive and extracted executables",
+    "withoutInstallationLaunch": {
+      "elapsedMs": 959,
+      "stateJSONBytes": 1367009,
+      "stateIPCBytes": 154300,
+      "stateReadMs": 156,
+      "observedReadyMs": 1127,
+      "statePackMs": 3,
+      "frontend": {
+        "bootMs": 92.70000000001164,
+        "domReadyMs": 360.9000000000233,
+        "fetchMs": 188.5,
+        "jsonMs": 3.3999999999650754,
+        "normalizeMs": 0.8000000000465661,
+        "renderMs": 75.5,
+        "renderSignal": "animation-frame",
+        "signalMs": 628.7999999999884,
+        "visibility": "visible"
+      }
+    },
+    "installedNativeWindowIpcClose": "passed; verified 862-card recurring workbook baseline; no HTTP listener",
+    "afterRepairViaFileAssociation": {
+      "elapsedMs": 971,
+      "stateJSONBytes": 1367069,
+      "stateIPCBytes": 154408,
+      "stateReadMs": 175,
+      "observedReadyMs": 1180,
+      "statePackMs": 2,
+      "frontend": {
+        "bootMs": 104.5,
+        "domReadyMs": 387.79999999998836,
+        "fetchMs": 202.60000000003492,
+        "jsonMs": 5.699999999953434,
+        "normalizeMs": 0.7000000000116415,
+        "renderMs": 74.29999999998836,
+        "renderSignal": "animation-frame",
+        "signalMs": 613.5,
+        "visibility": "visible"
+      }
+    },
+    "msiRepairAndExistingWorkspace": "passed",
+    "msiUninstallPreservesWorkspace": "passed",
+    "portableWindows11Arm64": "passed; same native ARM64 executable launched, rendered and closed under Windows 11 Arm",
+    "sourceArchiveDefenderScan": "passed"
+  },
+  "defender": {
+    "engine": "1.1.26100.4",
+    "platform": "4.18.26100.4",
+    "realTimeProtectionEnabled": false,
+    "signatures": "1.463.529.0",
+    "signaturesUpdated": "2026-11-29T12:43:51Z"
+  },
+  "startupBudgetsMs": {
+    "regularLaunch": 5000,
+    "firstWebViewProfile": 20000,
+    "fileAssociation": 8000
+  },
+  "verdict": "All specified checks passed in this environment. This does not clear the reported 5.1 detection or guarantee identical results on another device.",
+  "completedUtc": "2026-11-29T18:25:46.2933301Z"
+}
