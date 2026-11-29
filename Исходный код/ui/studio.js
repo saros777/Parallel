@@ -4,6 +4,7 @@ let studioPeriod='base',studioAxis='classes',studioTeacherSpan='week',studioTeac
 date=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow'}).format(new Date());
 let studioBottom=90,studioSide=160,studioResizeObserver=null;
 let studioUnfixedTeachers=false,studioLastEditDate='',studioLastEditPeriod='',studioTeacherLanes=new Map();
+let studioReserve=StudioReserve.normalize();
 function studioTeacherFocus(){return studioAxis==='teachers'&&studioUnfixedTeachers}
 function studioPrintDate(){
  if(studioLastEditPeriod===studioPeriod&&studioDates.includes(studioLastEditDate))return studioLastEditDate;
@@ -22,7 +23,7 @@ transact=function(label,fn){
 const studioUndoBefore=undo;
 undo=function(){const last=db.history.at(-1);if(!last)return;if(last.format!==2){if(last.before?.preferences)settings=structuredClone(last.before.preferences);studioCancel();studioUndoBefore();return}db.history.pop();ProjectModel.restoreHistory(db,last);studioRedo.push(last);if(last.values?.preferences)settings=structuredClone(db.preferences);studioCancel();dirty=true;render();message('Отменено: '+last.label+'.')};
 function redo(){const entry=studioRedo.pop();if(!entry)return;ProjectModel.restoreHistory(db,entry,'after');db.history.push(entry);if(entry.values?.preferences)settings=structuredClone(db.preferences);studioCancel();dirty=true;render();message('Повторено: '+entry.label+'.')}
-stateMark=function(){return JSON.stringify([db.overrides,db.extraLessons,db.absences,db.history.length,settings,...studioFields.map(k=>db[k])])};
+stateMark=function(){return JSON.stringify([db.overrides,db.extraLessons,db.absences,db.discardedReserveIds,db.history.length,settings,...studioFields.map(k=>db[k])])};
 const studioRenderBefore=render;
 render=function(){
  settings.studioSuspensions=true;
@@ -81,7 +82,7 @@ function studioRowFactor(entity,type){
 selected=function(){return db.classes.filter(c=>!selectedClasses||selectedClasses.has(c.id))};
 function studioContext(){
  if(studioPeriod==='base')return {...db,basePreview:true,baseSchedule:null,lessons:SM.template(db),overrides:{},extraLessons:[],absences:[],calendar:[]};
- return db;
+ return {...db,preferences:settings};
 }
 function studioRoomPosition(l){return [l.teacherId,l.classId,l.date,l.slot,!!l.cancelled,!!l.parked,!!l.suspended,l.cycleWeeks,l.cyclePhase].join('|')}
 function studioApply(label,patches,forced=false,carryId=null){
@@ -207,36 +208,62 @@ function studioPlacement(td,targetId=null){
  return {old,members,target,probes,action:target?'swap':'together'};
 }
 function studioPlan(td,action=null,targetId=null){
- const placement=studioPlacement(td,targetId),{old,target}=placement;action=action||placement.action;
+ const placement=studioPlacement(td,targetId),{old,target,members}=placement;
+ const fromReserve=studioReserveActive()&&studioPick.fromReserve;
+ action=fromReserve&&target?'stash':action||placement.action;
  const local=W.slice(studioWork,[old.date,td.dataset.date]);
  const patches=W.plan(local,old.id,td.dataset.date,+td.dataset.slot,{targetId:target?.id||null,action,timingDB:studioWork});
- Object.assign(patches[0].after,studioTime(old.classId,td.dataset.date,+td.dataset.slot));
- patches[0].after.parkingArea=null;patches[0].after.suspended=false;const absent=E.absenceFor({...patches[0].after,parked:false},studioWork);patches[0].after.absenceReturnFor=absent?.id||null;
- if(old.blockId){for(const partner of studioRows.filter(l=>l.id!==old.id&&l.blockId===old.blockId&&l.date===old.date)){if(partner.locked)throw Error('Сначала снимите закрепление всех уроков спарки');const slot=+td.dataset.slot+(partner.blockOffset||0)-(old.blockOffset||0);if(slot<1||slot>studioSlots)throw Error('Блок уроков не помещается в этот день');patches.push({id:partner.id,before:partner,after:{...partner,...patches[0].after,id:partner.id,slot,blockOffset:partner.blockOffset,...studioTime(partner.classId,td.dataset.date,slot)}})}}
+ for(const member of members.filter(l=>l.id!==old.id)){
+  const slot=+td.dataset.slot+(member.blockOffset||0)-(old.blockOffset||0);
+  patches.push({id:member.id,before:member,after:{...member,date:td.dataset.date,slot,parked:false}});
+ }
+ const memberIds=new Set(members.map(l=>l.id));
+ const newBlock=old.blockId&&fromReserve&&SM.monday(old.date)!==SM.monday(td.dataset.date)?
+  'block-'+crypto.randomUUID():null;
+ for(const {id,after} of patches){
+  if(memberIds.has(id)){
+   Object.assign(after,studioTime(after.classId,after.date,after.slot),{parkingArea:null,reserveCategory:null,suspended:false});
+   after.absenceReturnFor=E.absenceFor(after,studioWork)?.id||null;
+   if(newBlock)after.blockId=newBlock;
+   if(fromReserve&&!SM.activeWeek(after,db))Object.assign(after,{cycleWeeks:1,cyclePhase:0});
+  }else if(fromReserve&&after.parked){
+   Object.assign(after,{parkingArea:'side',reserveCategory:'moves'});
+  }
+ }
  return patches;
 }
 function studioPlace(td,targetId=null){
  if(!studioPick)return;
  try{
   const old=studioRows.find(l=>l.id===studioPick.id);
-  if(!SM.targetAllowed(old,studioAxis,td.dataset.entity)){studioHover(td);return}
+  if(!old||!SM.targetAllowed(old,studioAxis,td.dataset.entity)){studioHover(td);return}
   if(!old.parked&&!old.suspended&&old.date===td.dataset.date&&old.slot===+td.dataset.slot&&(['classes','general'].includes(studioAxis)||old[studioAxis==='teachers'?'teacherId':'roomId']===td.dataset.entity)){studioCancel();return}
   const placement=studioPlacement(td,targetId),patches=studioPlan(td,placement.action,targetId);
   studioConfirm(placement.target?'Обмен уроками':'Перенос урока',patches,placement.target?.id||null,{transferRoom:patches.some(p=>p.after.roomMode==='manual'&&p.after.roomId)});
  }catch(e){message(e.message)}
 }
-function studioPark(area){
- if(!studioPick)return;try{const picked=studioRows.find(l=>l.id===studioPick.id);const members=picked.blockId?studioRows.filter(l=>l.blockId===picked.blockId&&l.date===picked.date):[picked];const p=members.flatMap(l=>W.park(studioWork,l.id)).map(p=>({...p,after:{...p.after,parkingArea:area}}));studioApply(area==='side'?'Убрать в боковую область':'Убрать в неразмещённые',p)}catch(e){message(e.message)}
+function studioPark(area,category=null){
+ const picked=studioRows.find(l=>l.id===studioPick?.id);
+ if(!picked||picked.cancelled)return;
+ if(category&&picked.parked&&picked.parkingArea!=='side'){
+  message('В разделы можно переносить уроки из расписания и правого резерва.');return;
+ }
+ const members=picked.blockId?studioRows.filter(l=>!l.cancelled&&l.blockId===picked.blockId&&l.date===picked.date):[picked];
+ if(members.some(l=>l.locked)){message('Сначала снимите закрепление урока');return}
+ const patches=members.map(before=>({id:before.id,before,after:{...before,parked:true,suspended:false,parkingArea:area,
+  reserveCategory:category||(area==='side'?before.reserveCategory:null)}}));
+ studioApply(category?'В резерв · '+StudioReserve.labels[category]:area==='side'?'Убрать в боковую область':'Убрать в неразмещённые',patches);
 }
 let studioPointer={x:0,y:0};
 function studioPositionGhost(){if(studioGhost)studioGhost.style.transform=`translate3d(${studioPointer.x}px,${studioPointer.y}px,0) translate(-50%,-50%)`}
-function studioCancel(){studioClosePopup();studioCloseRoomMenu();studioPick=null;studioGhost?.remove();studioGhost=null;$$('.picked,.target-ok,.target-bad,.target-block,.target-pending').forEach(e=>e.classList.remove('picked','target-ok','target-bad','target-block','target-pending'));$('#studio-hint')?.replaceChildren(document.createTextNode('Клик — взять · следующий клик — разместить · Esc — отменить · правая кнопка — изменить'))}
+function studioCancel(){studioClosePopup();studioCloseRoomMenu();studioPick=null;studioGhost?.remove();studioGhost=null;$$('.picked,.target-ok,.target-bad,.target-block,.target-pending').forEach(e=>e.classList.remove('picked','target-ok','target-bad','target-block','target-pending'));studioUpdateReserveTrash();$('#studio-hint')?.replaceChildren(document.createTextNode('Клик — взять · следующий клик — разместить · Esc — отменить · правая кнопка — изменить'))}
 function studioTake(id){
  const l=studioRows.find(l=>l.id===id);if(!l)return;
  if(l.locked||l.cancelled){message('Сначала снимите закрепление или восстановите урок.');return}
- studioCancel();studioPick={id,cache:new Map()};selectedLesson=id;
+ const source=$$('[data-lesson]').find(e=>e.dataset.lesson===id),fromReserve=!!source?.closest('[data-reserve-category]');
+ studioCancel();studioPick={id,fromReserve,cache:new Map()};selectedLesson=id;
  studioGhost=document.createElement('div');studioGhost.id='studio-ghost';studioGhost.innerHTML=card(l)+'<small>Выберите ячейку · Esc — отмена</small>';document.body.append(studioGhost);
- const source=$$('[data-lesson]').find(e=>e.dataset.lesson===id),rect=source?.getBoundingClientRect();
+ const rect=source?.getBoundingClientRect();
  studioGhost.style.setProperty('--ghost-width',Math.max(32,rect?.width||44)+'px');studioGhost.style.setProperty('--ghost-height',Math.max(14,rect?.height||22)+'px');studioGhost.style.setProperty('--ghost-font',source?getComputedStyle(source).fontSize:'12px');
  studioPositionGhost();
  $$('[data-lesson]').filter(e=>e.dataset.lesson===id).forEach(e=>e.classList.add('picked'));
@@ -246,7 +273,8 @@ function studioTake(id){
  // the complete week synchronously.  Full room allocation remains part of
  // the final placement check, not the hover/highlight path.
  for(const head of $$('[data-col-head]')){const [d,n]=head.dataset.colHead.split('|'),td=$(`[data-entity="${l[key]}"][data-date="${d}"][data-slot="${n}"]`);if(td){const result=studioAvailability(td);if(!result.blocked)head.classList.add(result.notes.length?'target-bad':'target-ok')}}
- $('#studio-hint').textContent=studioBrief(l)+' · выберите место; правая/нижняя область — временно убрать';
+ studioUpdateReserveTrash();
+ $('#studio-hint').textContent=studioBrief(l)+(studioReserveActive()?' · выберите ячейку или раздел резерва':' · выберите место; правая/нижняя область — временно убрать');
 }
 function studioQuickAvailability(td){
  const placement=studioPlacement(td),changed=new Set([...placement.members.map(l=>l.id),...(placement.target?[placement.target.id]:[])]),candidates=placement.probes.map(l=>({...l,parked:false,suspended:false}));
@@ -284,6 +312,7 @@ function studioFilterRows(area,rows){
  return [...filtered].sort((a,b)=>String(lookup(f.mode==='teacher'?'teachers':f.mode==='subject'?'subjects':'classes',a[field])?.name||'').localeCompare(String(lookup(f.mode==='teacher'?'teachers':f.mode==='subject'?'subjects':'classes',b[field])?.name||''),'ru',{numeric:true})||a.slot-b.slot||a.date.localeCompare(b.date));
 }
 function studioTray(area,rows){
+ if(area==='side'&&studioReserveActive())return studioReserveTray(rows);
  const f=studioFilter(area),items=studioFilterRows(area,rows),selectedLabel=f.value?(f.mode==='teacher'?studioTeacher(f.value):f.mode==='subject'?studioSubject({subjectId:f.value}):lookup('classes',f.value)?.name):'';
  const label=l=>f.mode==='teacher'?studioTeacher(l.teacherId):f.mode==='subject'?(lookup('subjects',l.subjectId)?.name||'Предмет'):(lookup('classes',l.classId)?.name||'Класс');
  const button=(mode,text)=>`<button type="button" data-tray-filter="${area}" data-filter-mode="${mode}" class="${f.mode===mode?'active':''}" title="${h(text)}">${h(f.mode===mode&&selectedLabel?text.split(' ')[0]+': '+selectedLabel:text)}</button>`;
@@ -294,7 +323,7 @@ function studioTray(area,rows){
  const classRows=area==='side'&&f.mode==='all'&&['classes','general'].includes(studioAxis);
  const entityIds=new Set(studioEntities.map(e=>e.id)),shown=classRows?items.filter(l=>entityIds.has(l.classId)):items;
  const content=classRows?studioEntities.map(e=>`<div class="side-line" data-side-class="${h(e.id)}" aria-label="${h(e.name)}" title="${h(e.name)}" style="--row-factor:${studioRowFactor(e,'classes')}">${shown.filter(l=>l.classId===e.id).map(l=>item(l,false)).join('')}</div>`).join(''):(shown.map(l=>item(l)).join('')||'<p class="hint">Нет карточек для выбранного фильтра</p>');
- return `<header><strong>${area==='side'?'Снятые':'Неразмещённые'} <span>${shown.length}${shown.length!==rows.length?' / '+rows.length:''}</span></strong><span class="tray-filter-buttons">${button('all','Все')}${button('class','Классы')}${button('teacher','Учителя')}${button('subject','Предметы')}</span></header><div class="studio-tray-content${classRows?' side-class-rows':''}"${classRows?' data-class-rows="true"':''}>${content}</div>`;
+ return `<header><div class="tray-heading"><strong>${area==='side'?'Снятые':'Неразмещённые'} <span>${shown.length}${shown.length!==rows.length?' / '+rows.length:''}</span></strong>${area==='side'?studioReserveToggle():''}</div><span class="tray-filter-buttons">${button('all','Все')}${button('class','Классы')}${button('teacher','Учителя')}${button('subject','Предметы')}</span></header><div class="studio-tray-content${classRows?' side-class-rows':''}"${classRows?' data-class-rows="true"':''}>${content}</div>`;
 }
 function studioFreeRooms(rows,d,slot,teacherId=null){
  const occupied=new Set(rows.filter(l=>!l.cancelled&&!l.parked&&!l.suspended&&l.date===d&&l.slot===slot&&l.roomId).map(l=>l.roomId));
@@ -309,14 +338,21 @@ renderSchedule=function(){
  const weekDates=Array.from({length:5},(_,i)=>E.addDays(week,i));studioDates=studioAxis==='teachers'&&studioTeacherSpan==='day'?[studioPeriod==='weeks'?date:weekDates[Math.max(0,Math.min(4,studioTeacherDay-1))]]:weekDates;
  studioWork=studioContext();
  const periodRows=(studioPeriod==='base'?E.effective(studioWork):E.effectiveBetween(studioWork,studioDates[0],studioDates.at(-1))).filter(l=>studioDates.includes(l.date));
- const carried=studioPeriod==='weeks'?[...new Map(E.effective(db).filter(l=>l.parkingArea==='side'&&!l.cancelled&&l.date<=studioDates.at(-1)).map(l=>[String(l.id).split('@')[0],l])).values()]:[];
- studioRows=[...new Map([...periodRows,...carried].map(l=>[l.id,l])).values()];
- studioWork={...studioWork,baseSchedule:null,lessons:studioRows.map(l=>({...l,roomHint:RoomAllocator.roomHint(settings.roomPolicy,l)})),extraLessons:[],overrides:{}};
+ const categorized=studioReserveActive();
+ const reserve=categorized?StudioReserve.read(studioWork,studioReserve.scope,date):null;
+ const carried=reserve?reserve.reserved:studioPeriod==='weeks'?
+  [...new Map(E.effective(db).filter(l=>l.parkingArea==='side'&&!l.cancelled&&l.date<=studioDates.at(-1)).map(l=>[String(l.id).split('@')[0],l])).values()]:[];
+ const known=new Map(periodRows.map(l=>[l.id,l]));
+ for(const l of carried)if(!known.has(l.id))known.set(l.id,l);
+ for(const l of reserve?.companions||[])if(!known.has(l.id))known.set(l.id,l);
+ studioRows=[...known.values()];
+ if(studioPick&&!studioRows.some(l=>l.id===studioPick.id))studioCancel();
+ studioWork={...studioWork,baseSchedule:null,studioResolvedRows:true,lessons:studioRows.map(l=>({...l,roomHint:RoomAllocator.roomHint(settings.roomPolicy,l)})),extraLessons:[],overrides:{}};
  const ids=new Set(selected().map(c=>c.id));
  const current=periodRows.filter(l=>!l.cancelled),focused=studioTeacherFocus();
  const passesFocus=l=>!focused||l.teacherId&&!RoomAllocator.isStrictTeacher(settings.roomPolicy,l.teacherId);
  const visible=current.filter(l=>ids.has(l.classId)&&passesFocus(l));
- const side=[...new Map([...carried,...current.filter(l=>l.suspended)].filter(passesFocus).map(l=>[l.id,l])).values()];
+ const side=categorized?carried:[...new Map([...carried,...current.filter(l=>l.suspended)].filter(passesFocus).map(l=>[l.id,l])).values()];
  const bottom=current.filter(l=>l.parked&&l.parkingArea!=='side'&&passesFocus(l));
  const rows=visible.filter(l=>!l.parked&&!l.suspended),roomRows=current.filter(l=>!l.parked&&!l.suspended);studioRoomRows=roomRows;
  const type=studioAxis==='general'?'classes':studioAxis,key=type==='classes'?'classId':type==='teachers'?'teacherId':'roomId';
@@ -390,7 +426,16 @@ bindCards=function(){
  }
  $$('[data-lesson]').forEach(b=>{
   b.draggable=false;
-  b.onclick=e=>{if(e.target.closest('[data-room-chip]'))return;if(studioPick){e.stopPropagation();const td=b.closest('td');if(td){studioPlace(td,b.dataset.lesson);return}if(b.dataset.lesson===studioPick.id)studioCancel();else studioPark(b.closest('[data-park]').dataset.park);return}e.stopPropagation();if(e.detail>0)studioPointer={x:e.clientX,y:e.clientY};else{const r=b.getBoundingClientRect();studioPointer={x:r.left+r.width/2,y:r.top+r.height/2}}studioTake(b.dataset.lesson)};
+  b.onclick=e=>{
+   if(e.target.closest('[data-room-chip]'))return;
+   e.stopPropagation();studioPointer=studioPoint(e);
+   if(!studioPick){studioTake(b.dataset.lesson);return}
+   const td=b.closest('td');
+   if(td){studioPlace(td,b.dataset.lesson);return}
+   if(b.dataset.lesson===studioPick.id){studioCancel();return}
+   const area=b.closest('[data-park]')?.dataset.park;
+   if(area)studioPark(area,b.closest('[data-reserve-category]')?.dataset.reserveCategory);
+  };
   b.oncontextmenu=e=>{
    e.preventDefault();e.stopPropagation();studioCancel();studioPointer=studioPoint(e);
    if(['teachers','rooms'].includes(studioAxis))studioRoomMenu(b,b.dataset.lesson,true);
@@ -407,7 +452,11 @@ bindCards=function(){
   };
   td.onkeydown=e=>{if(e.target===td&&(e.key==='Enter'||e.key===' ')){e.preventDefault();if(studioPick)studioPlace(td);else {const b=td.querySelector('[data-lesson]');if(b){const r=b.getBoundingClientRect();studioPointer={x:r.left+r.width/2,y:r.top+r.height/2};studioTake(b.dataset.lesson)}}}};
  });
- $$('[data-park]').forEach(t=>t.onclick=e=>{if(!e.target.closest('select,button')&&studioPick)studioPark(t.dataset.park)});
+ $$('[data-park]').forEach(t=>t.onclick=e=>{
+  if(t.dataset.park==='side'&&studioReserveActive())return;
+  if(!e.target.closest('select,button')&&studioPick)studioPark(t.dataset.park);
+ });
+ studioBindReserve();
 };
 function studioBindTrayFilters(){
  $$('[data-tray-filter]').forEach(button=>button.onclick=e=>{e.stopPropagation();const area=button.dataset.trayFilter,mode=button.dataset.filterMode;if(mode==='all'){studioFilters[area]={mode:'all',value:''};render();return}studioPointer=studioPoint(e);studioOpenTrayMenu(button,area,mode)});
@@ -555,8 +604,9 @@ showLesson=function(id,initial){
  const old=id?studioRows.find(l=>l.id===id):{id:'studio-'+crypto.randomUUID(),teacherId:null,roomId:null,subjectId:db.subjects[0]?.id,...initial};if(!old)return;
  const roomSelection=old.roomMode==='manual'?old.roomId||'__none':'__auto';
  const roomChoices=[{id:'__auto',name:old.roomMode==='auto'&&old.roomId?'Автоматически · '+roomName(old.roomId):'Автоматически'},{id:'__none',name:'Нет'},...db.rooms];
+ const editDates=[...new Set([...studioDates,old.date])].sort();
  const groups=db.groups.filter(g=>g.classId===old.classId);const originalGroup=old.groupId||groups.find(g=>g.name===old.groupName)?.id||'';
- dialog(id?'Редактировать урок':'Добавить урок',`<p>${h(lookup('classes',old.classId)?.name)} · ${studioPeriod==='base'?'основное расписание':'выбранная неделя'}</p><div class="form-grid"><label>Предмет<select id="studio-edit-subject">${options(db.subjects,old.subjectId)}</select></label><label>Учитель<select id="studio-edit-teacher">${options(db.teachers,old.teacherId,'Не назначен')}</select></label><label>Кабинет<select id="studio-edit-room">${options(roomChoices,roomSelection)}</select></label><label>Подгруппа<select id="studio-edit-group">${options(groups,originalGroup,'Весь класс')}</select></label><label>День<select id="studio-edit-day">${studioDates.map(d=>`<option value="${d}" ${d===old.date?'selected':''}>${days[SM.day(d)]}${studioPeriod==='weeks'?' '+fmt(d):''}</option>`).join('')}</select></label><label>Номер урока<input id="studio-edit-slot" type="number" min="1" max="20" value="${old.slot}"></label><label>Время (чч:мм - чч:мм)<input id="studio-edit-time" value="${h(old.time||E.slotInfo(db,old.classId,old.date,old.slot).time||'')}" placeholder="08:30 - 09:15"></label><label class="checkbox-line"><input id="studio-edit-lock" type="checkbox" ${old.locked?'checked':''}>Закрепить урок</label></div><p id="studio-edit-error" role="alert" class="error"></p>`,[{text:'Отмена',action:()=>$('#dialog').close()},...(id?[{text:'В резерв',action:()=>studioApply('Убрать в резерв',[{id:old.id,before:old,after:{...old,parked:true,parkingArea:'bottom'}}])}]:[]),{text:'Сохранить',class:'primary',action:()=>{
+ dialog(id?'Редактировать урок':'Добавить урок',`<p>${h(lookup('classes',old.classId)?.name)} · ${studioPeriod==='base'?'основное расписание':'выбранная неделя'}</p><div class="form-grid"><label>Предмет<select id="studio-edit-subject">${options(db.subjects,old.subjectId)}</select></label><label>Учитель<select id="studio-edit-teacher">${options(db.teachers,old.teacherId,'Не назначен')}</select></label><label>Кабинет<select id="studio-edit-room">${options(roomChoices,roomSelection)}</select></label><label>Подгруппа<select id="studio-edit-group">${options(groups,originalGroup,'Весь класс')}</select></label><label>День<select id="studio-edit-day">${editDates.map(d=>`<option value="${d}" ${d===old.date?'selected':''}>${days[SM.day(d)]}${studioPeriod==='weeks'?' '+fmt(d):''}</option>`).join('')}</select></label><label>Номер урока<input id="studio-edit-slot" type="number" min="1" max="20" value="${old.slot}"></label><label>Время (чч:мм - чч:мм)<input id="studio-edit-time" value="${h(old.time||E.slotInfo(db,old.classId,old.date,old.slot).time||'')}" placeholder="08:30 - 09:15"></label><label class="checkbox-line"><input id="studio-edit-lock" type="checkbox" ${old.locked?'checked':''}>Закрепить урок</label></div><p id="studio-edit-error" role="alert" class="error"></p>`,[{text:'Отмена',action:()=>$('#dialog').close()},...(id?[{text:'В резерв',action:()=>studioApply('Убрать в резерв',[{id:old.id,before:old,after:{...old,parked:true,parkingArea:'bottom'}}])}]:[]),{text:'Сохранить',class:'primary',action:()=>{
   const slot=+$('#studio-edit-slot').value,d=$('#studio-edit-day').value;if(!Number.isInteger(slot)||slot<1||slot>20){$('#studio-edit-error').textContent='Номер урока от 1 до 20';return}
   const group=db.groups.find(g=>g.id===$('#studio-edit-group').value);
   const clock=$('#studio-edit-time').value.trim();if(clock&&!/^([01]\d|2[0-3]):[0-5]\d\s*[-–]\s*([01]\d|2[0-3]):[0-5]\d$/.test(clock)){$('#studio-edit-error').textContent='Время: чч:мм - чч:мм';return}

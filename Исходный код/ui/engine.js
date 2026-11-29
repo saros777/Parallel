@@ -2,10 +2,27 @@
 (function(root){
 const id=x=>String(x??'');
 const addDays=(d,n)=>{const t=new Date(d+'T12:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10)};
-function effective(db){const rows=(root.StudioModel?root.StudioModel.expand(db):[...db.lessons,...(db.extraLessons||[])]).map(x=>({...x,...(db.overrides||{})[x.id]})).filter(l=>!root.StudioModel||root.StudioModel.activeWeek(l,db)).map(l=>root.StudioModel?{...l,suspended:root.StudioModel.suspended(l,db)}:l);return root.RoomAllocator?root.RoomAllocator.resolve(db,rows):rows}
+function effectiveRows(db,start=null,end=null){
+ const model=root.StudioModel;
+ const source=model?model.expand(db,start,end):[...db.lessons,...(db.extraLessons||[])];
+ const rows=source.map(l=>({...l,...db.overrides?.[l.id]})).filter(l=>
+  (!start||l.date>=start)&&(!end||l.date<=end)&&(!model||model.activeWeek(l,db)));
+ const discarded=new Set(db.basePreview?[]:db.discardedReserveIds||[]);
+ const affectedBlocks=new Map();
+ const blockKey=l=>l.blockId?JSON.stringify([l.blockId,l.date]):null;
+ if(discarded.size)for(const l of rows)if(discarded.has(l.id)&&l.blockId)affectedBlocks.set(blockKey(l),0);
+ if(affectedBlocks.size)for(const l of rows){
+  const key=blockKey(l);
+  if(affectedBlocks.has(key)&&!l.cancelled&&!discarded.has(l.id))affectedBlocks.set(key,affectedBlocks.get(key)+1);
+ }
+ return rows.filter(l=>!discarded.has(l.id)).map(l=>{
+  const lesson=affectedBlocks.size&&affectedBlocks.get(blockKey(l))===1?{...l,blockId:null,blockOffset:0,blockLength:1}:l;
+  return model?{...lesson,suspended:model.suspended(lesson,db)}:lesson;
+ });
+}
+function effective(db){const rows=effectiveRows(db);return root.RoomAllocator?root.RoomAllocator.resolve(db,rows):rows}
 function effectiveBetween(db,start,end){
- const source=root.StudioModel?root.StudioModel.expand(db,start,end):[...db.lessons,...(db.extraLessons||[])];
- const rows=source.map(l=>({...l,...db.overrides?.[l.id]})).filter(l=>l.date>=start&&l.date<=end&&(!root.StudioModel||root.StudioModel.activeWeek(l,db))).map(l=>({...l,suspended:!!root.StudioModel?.suspended(l,db)}));
+ const rows=effectiveRows(db,start,end);
  return root.RoomAllocator?root.RoomAllocator.resolve({...db,baseSchedule:null,lessons:rows,extraLessons:[]},rows):rows;
 }
 function patchedDB(db,patches){
@@ -213,6 +230,7 @@ function generateBase(db,template,options={}){
 function validate(db){
  for(const k of ['classes','teachers','subjects','lessons','rooms'])if(!Array.isArray(db[k]))throw Error('В файле отсутствует массив '+k);
  if(db.meta?.schemaVersion!=='1.0')throw Error('Поддерживается схема 1.0');
+ if(db.discardedReserveIds!=null&&(!Array.isArray(db.discardedReserveIds)||db.discardedReserveIds.some(id=>typeof id!=='string'||!id.trim())))throw Error('Неверный список удалённых карточек резерва');
  for(const k of ['classes','teachers','subjects','lessons','rooms']){
   const ids=new Set();for(const r of db[k]){if(typeof r.id!=='string'||!r.id||ids.has(r.id))throw Error('Некорректные или повторяющиеся ID в '+k);ids.add(r.id)}
  }
@@ -301,7 +319,7 @@ function optimize(db,date,options={}){
  const patches=resolvePatches(db,[...changes.values()]);
  return {patches,unresolved,errors:newIssues(db,patches)};
 }
-const api={id,addDays,effective,effectiveBetween,minutes,overlap,disjoint,sameTeachingBlock,absenceFor,pairIssues,conflicts,changeIssues,candidates,subjectFamily,slotInfo,rebuild,generateBase,validate,newIssues,transfer,optimize,patchedDB,resolvePatches,roomOnlyChange,profileKeys,profileNames,profileShort,classProfiles,profileAudience,profileRank,sortProfileRows,profileLines};
+const api={id,addDays,effectiveRows,effective,effectiveBetween,minutes,overlap,disjoint,sameTeachingBlock,absenceFor,pairIssues,conflicts,changeIssues,candidates,subjectFamily,slotInfo,rebuild,generateBase,validate,newIssues,transfer,optimize,patchedDB,resolvePatches,roomOnlyChange,profileKeys,profileNames,profileShort,classProfiles,profileAudience,profileRank,sortProfileRows,profileLines};
 root.ScheduleEngine=api;
 if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

@@ -35,7 +35,22 @@
    // New projects store weekly templates, not thousands of generated annual rows.
    const year=(db.meta?.academicYear||base.week).match(/\d{4}/)?.[0]||base.week.slice(0,4),schoolStart=year+'-09-01',schoolEnd=(+year+1)+'-05-31',from=start&&start>schoolStart?start:schoolStart,to=end&&end<schoolEnd?end:schoolEnd;
    for(const c of db.classes.filter(c=>!sourceClasses.has(c.id))){const ds=new Set();for(let d=from;d<=to;d=add(d,1))if(day(d)>=1&&day(d)<=5)ds.add(d);dates.set(c.id,ds)}
-   for(const t of base.lessons.filter(l=>!originals.has(l.id)))for(const d of dates.get(t.classId)||[]){
+   const movedOrigins=new Map();
+   if(start&&end)for(const [id,patch] of Object.entries(db.overrides||{})){
+    if(!patch.date||patch.date<start||patch.date>end)continue;
+    const split=id.lastIndexOf('@'),origin=id.slice(split+1);
+    if(split<1||origin>=start&&origin<=end||!/^\d{4}-\d{2}-\d{2}$/.test(origin))continue;
+    const template=byId.get(id.slice(0,split));
+    if(!template||originals.has(template.id))continue;
+    const exists=sourceClasses.has(template.classId)
+     ?db.lessons.some(l=>l.classId===template.classId&&l.date===origin)
+     :origin>=schoolStart&&origin<=schoolEnd&&day(origin)>=1&&day(origin)<=5;
+    if(exists){
+     if(!movedOrigins.has(template.id))movedOrigins.set(template.id,[]);
+     movedOrigins.get(template.id).push(origin);
+    }
+   }
+   for(const t of base.lessons.filter(l=>!originals.has(l.id)))for(const d of [...(dates.get(t.classId)||[]),...(movedOrigins.get(t.id)||[])]){
     if(day(d)!==day(t.date)||holidays.has(t.classId+'|'+d))continue;
     rows.push({...t,id:t.id+'@'+d,date:d});
    }
@@ -62,7 +77,7 @@
   return out;
  }
  function suspended(l,db){if(!db.preferences?.studioSuspensions||l.parked||l.cancelled)return false;const a=(db.absences||[]).find(a=>a.teacherId===l.teacherId&&a.startDate<=l.date&&a.endDate>=l.date&&l.slot>=(a.startSlot||1)&&l.slot<=(a.endSlot||20));return !!(a&&l.absenceReturnFor!==a.id)}
- function activeWeek(l,db){if(db.basePreview||l.cycleWeeks!==2)return true;const week=Math.round((Date.parse(monday(l.date))-Date.parse(db.baseSchedule?.week||anchor(db)))/604800000);return ((week%2)+2)%2===(l.cyclePhase||0)}
+ function activeWeek(l,db){if(db.basePreview||db.studioResolvedRows||l.cycleWeeks!==2)return true;const week=Math.round((Date.parse(monday(l.date))-Date.parse(db.baseSchedule?.week||anchor(db)))/604800000);return ((week%2)+2)%2===(l.cyclePhase||0)}
  function targetAllowed(l,axis,entity){return l[axis==='teachers'?'teacherId':axis==='rooms'?'roomId':'classId']===entity}
  const api={targetAllowed,suspended,activeWeek,day,add,monday,signature,anchor,template,expand,commitBase,restrictions};
  root.StudioModel=api;if(typeof module!=='undefined')module.exports=api;

@@ -23,7 +23,7 @@ function makeDemo(){
 function normalize(data){
  E.validate(data);
  // Student PII has no scheduling purpose in this workspace.
- const permitted=['meta','classes','subjects','teachers','rooms','lessons','courses','groups','periods','calendar','calls','teacherSubjects','overrides','extraLessons','absences','history','preferences','baseSchedule'];
+ const permitted=['meta','classes','subjects','teachers','rooms','lessons','courses','groups','periods','calendar','calls','teacherSubjects','overrides','extraLessons','absences','history','preferences','baseSchedule','discardedReserveIds'];
  const out=Object.fromEntries(permitted.filter(k=>k in data).map(k=>[k,data[k]]));
  out.classes=(out.classes||[]).map(c=>({...c,name:classLabel(c.name)}));
  for(const k of ['courses','groups','periods','calendar','calls','teacherSubjects','extraLessons','absences','history'])out[k]??=[];

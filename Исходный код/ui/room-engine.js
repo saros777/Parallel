@@ -108,7 +108,7 @@
  function resolve(db,raw){
   const policy=db.preferences?.roomPolicy;
   if(!hasRules(policy))return raw;
-  const key=JSON.stringify([db.overrides,db.extraLessons,db.absences,db.preferences?.studioSuspensions,db.baseSchedule,(db.courses||[]).filter(c=>c.studioEdited),policy]);
+  const key=JSON.stringify([db.overrides,db.extraLessons,db.absences,db.discardedReserveIds,db.preferences?.studioSuspensions,db.baseSchedule,(db.courses||[]).filter(c=>c.studioEdited),policy]);
   const cached=cache.get(db);
   if(cached?.key===key&&cached.lessons===db.lessons&&cached.rooms===db.rooms)return cached.rows.map(l=>({...l}));
   const roomIds=new Set(db.rooms.map(r=>r.id)),pool=(policy.pool||[]).filter(r=>roomIds.has(r)),poolIds=new Set(pool);

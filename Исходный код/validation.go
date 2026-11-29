@@ -46,8 +46,9 @@ func validateState(raw json.RawMessage) error {
 			Week    string
 			Lessons []json.RawMessage
 		}
-		Overrides map[string]json.RawMessage
-		Absences  []struct {
+		Overrides           map[string]json.RawMessage
+		DiscardedReserveIDs []string `json:"discardedReserveIds"`
+		Absences            []struct {
 			ID, TeacherID, Start, End, StartDate, EndDate, Date string
 			StartSlot, EndSlot                                  *int
 		}
@@ -57,6 +58,11 @@ func validateState(raw json.RawMessage) error {
 	}
 	if doc.Meta.Schema != "1.0" {
 		return errors.New("неподдерживаемая схема расписания")
+	}
+	for _, id := range doc.DiscardedReserveIDs {
+		if strings.TrimSpace(id) == "" {
+			return errors.New("неверный ID удалённой карточки резерва")
+		}
 	}
 	names := map[string]string{"classes": "класс", "teachers": "учитель", "subjects": "предмет", "rooms": "кабинет", "groups": "подгруппа", "courses": "запись нагрузки"}
 	sets := map[string]map[string]bool{}
