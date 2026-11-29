@@ -25,20 +25,20 @@ async function focus(tab) {
   await chrome.windows.update(tab.windowId, { focused: true });
 }
 
-function waitForTab(tabId) {
+function waitForTab(tabId, url) {
   return new Promise(resolve => {
     const finish = () => {
       chrome.tabs.onUpdated.removeListener(onUpdate);
       clearTimeout(timer);
       resolve();
     };
-    const onUpdate = (id, event) => {
-      if (id === tabId && event.status === 'complete') finish();
+    const onUpdate = (id, event, tab) => {
+      if (id === tabId && event.status === 'complete' && tab.url === url) finish();
     };
     const timer = setTimeout(finish, 7500);
     chrome.tabs.onUpdated.addListener(onUpdate);
     chrome.tabs.get(tabId).then(tab => {
-      if (tab.status === 'complete') finish();
+      if (tab.status === 'complete' && tab.url === url) finish();
     }).catch(finish);
   });
 }
@@ -59,9 +59,10 @@ async function prepare(draft) {
   const all = await chrome.tabs.query({ url: endpoints[draft.service] + '/*' });
   const candidates = sharedAddress ? all : all.filter(t => t.url === url.href);
   if (!candidates.length) {
-    const tab = await chrome.tabs.create({ url: url.href, active: true });
+    const tab = await chrome.tabs.create({ url: 'about:blank', active: true });
+    await chrome.tabs.update(tab.id, { url: url.href });
     if (sharedAddress) return 'wrong-chat';
-    await waitForTab(tab.id);
+    await waitForTab(tab.id, url.href);
     candidates.push(await chrome.tabs.get(tab.id));
   }
   const matches = [];

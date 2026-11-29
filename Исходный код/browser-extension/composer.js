@@ -99,12 +99,14 @@
   let inProgress = false;
   async function attach(message) {
     if (inProgress) return 'busy';
-    if (message.url && location.href !== message.url) return 'wrong-chat';
-    const { state, editor } = locate(message.service, message.title);
-    if (state !== 'ready') return state;
-    if (!document.hasFocus()) return 'wrong-chat';
     inProgress = true;
     try {
+      for (let attempt = 0; attempt < 8 && !document.hasFocus(); attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 80));
+      }
+      if (!document.hasFocus() || message.url && location.href !== message.url) return 'wrong-chat';
+      const { state, editor } = locate(message.service, message.title);
+      if (state !== 'ready') return state;
       const binary = atob(message.data);
       const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
       const photo = new File([bytes], message.name, { type: 'image/jpeg' });

@@ -107,7 +107,14 @@ const name='Расписание Классы 2026-11-17.jpg';
   assert.equal(await issue('max'),'attached');
   assert.equal(await max.locator('header span').textContent(),'Чат школы');
   await max.close();
-  assert.equal(await issue('telegram'),'attached');
+  const telegramResult=await issue('telegram');
+  if(telegramResult!=='attached'){
+   console.error('Telegram fixture tabs:',await Promise.all(browser.pages().map(page=>page.evaluate(()=>({
+    url:location.href,title:document.title,focus:document.hasFocus(),header:document.querySelector('header')?.textContent,
+    body:document.body?.textContent.trim().slice(0,100)
+   })).catch(()=>({url:page.url()})))));
+  }
+  assert.equal(telegramResult,'attached');
   const telegram=browser.pages().find(page=>page.url()===destination.telegram.url);
   assert(telegram);
   assert.deepEqual(await telegram.evaluate(()=>window.received),{name,mime:'image/jpeg',size});
