@@ -8,13 +8,14 @@ async function capturePrintCanvas(node,{className='pdf-capture',scale=3,copyClas
  try{return await html2canvas(copy,{scale,backgroundColor:'#ffffff',logging:false,windowWidth:1400,windowHeight:1800})}
  finally{capture.remove()}
 }
-async function createScheduleJPEG(preview,date){
+function scheduleExportName(view,date){return `Расписание ${view==='teachers'?'Учителя':'Классы'} ${date}`}
+async function createScheduleJPEG(preview,date,view,limit=12000){
  const {width,height}=preview.getBoundingClientRect();
  // Keep a whole multi-sheet schedule within common browser and viewer canvas limits.
- const scale=Math.min(3,8192/width,12000/height,Math.sqrt(32e6/(width*height)));
+ const scale=Math.min(3,Math.min(8192,limit)/width,limit/height,Math.sqrt(32e6/(width*height)));
  const canvas=await capturePrintCanvas(preview,{className:'jpeg-capture',copyClass:'print-image',scale});
  const blob=await new Promise((resolve,reject)=>canvas.toBlob(result=>result?resolve(result):reject(Error('Не удалось создать файл JPEG')),'image/jpeg',.94));
- return {name:`Расписание_${date}.jpg`,blob,date};
+ return {name:scheduleExportName(view,date)+'.jpg',blob,date};
 }
 showPrint=function(options){
  const {date:initialDate,base=false}=options||{};
@@ -22,9 +23,16 @@ showPrint=function(options){
  let prefs=PrintTools.preferences(settings.printLayout?.schema===2?settings.printLayout:PrintTools.defaults),drawTimer,allFit=false,exporting=false;
  if(initialView==='teachers'||initialView==='classes')prefs.view=initialView;
  const native=window.DESKTOP?.native?window.go?.main?.DesktopBridge:null;
- const printVersion=window.DESKTOP?.version||'5.4.21';
- const shareMax=window.parallelShareScheduleJPEG;
- const shareControls=shareMax?`<fieldset class="print-fields print-export-max"><legend>MAX Web</legend><label class="field">Ссылка на чат в MAX Web<input id="print-max-chat" type="url" value="${h(window.parallelMaxChatURL?.()||'')}" placeholder="Из адресной строки MAX Web"></label></fieldset>`:'';
+ const printVersion=window.DESKTOP?.version||'5.4.22';
+ const shareMax=typeof native?.SendMAXSchedule==='function';
+ let maxTarget=null,maxChanging=false;
+ const shareControls=shareMax?`<fieldset class="print-fields print-export-max"><legend>Отправка в MAX</legend>
+ <p id="print-max-target" role="status">Загружаю подключение…</p>
+ <details id="print-max-settings"><summary>Настроить чат и бота</summary>
+ <label class="field">ID чата<input id="print-max-chat" type="text" autocomplete="off"></label>
+ <label class="field">Токен бота<input id="print-max-token" type="password" autocomplete="off" spellcheck="false"></label>
+ <div><button type="button" id="print-max-connect">Проверить и сохранить</button><button type="button" id="print-max-disconnect">Удалить подключение</button></div>
+ </details></fieldset>`:'';
  let exportDirectory=native?(window.localStorage?.getItem('parallel.exportDirectory')||''):'';
  const exportFolderControls=native?`<fieldset class="print-fields print-export-folder"><legend>Сохранение файлов</legend><label class="field">Папка по умолчанию<input id="print-export-directory" type="text" readonly value="${h(exportDirectory)}" placeholder="Не выбрана — Windows предложит последнюю папку"></label><div><button type="button" id="print-export-choose">Выбрать папку…</button><button type="button" id="print-export-reset" ${exportDirectory?'':'disabled'}>Сбросить</button></div><small>Экспорт открывает «Сохранить как» в этой папке.</small></fieldset>`:'';
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow'}).format(new Date()),screenClasses=selected();
@@ -64,12 +72,15 @@ showPrint=function(options){
  {text:'Сохранить PDF A4',class:'primary',action:()=>exportPrint('PDF',savePDF)},
  {text:'Сохранить Word',class:'primary',action:()=>exportPrint('Word',saveWord,{fit:false})},
  {text:'Сохранить JPEG',class:'primary',action:()=>exportPrint('JPEG',async()=>{
-  const {name,blob}=await createScheduleJPEG($('#paper-preview'),printDate);
+  const {name,blob}=await createScheduleJPEG($('#paper-preview'),printDate,prefs.view);
   return download(name,blob,'image/jpeg');
  })},
- ...shareMax?[{text:'В MAX',action:()=>exportPrint('JPEG для MAX',async()=>{
-  const payload=await createScheduleJPEG($('#paper-preview'),printDate);
-  return shareMax({...payload,chatUrl:$('#print-max-chat').value});
+ ...shareMax?[{text:'Отправить в MAX',action:()=>exportPrint('JPEG для MAX',async()=>{
+  const target=maxTarget;
+  if(!target?.chatId)throw Error('Сначала настройте чат MAX');
+  const {blob}=await createScheduleJPEG($('#paper-preview'),printDate,prefs.view,7680);
+  await native.SendMAXSchedule(target.chatId,prefs.view,printDate,ParallelWire.toBase64(new Uint8Array(await blob.arrayBuffer())));
+  return 'Расписание отправлено в MAX · '+target.title;
  })}]:[]
  ]);
  const modal=$('#dialog');
@@ -82,9 +93,33 @@ showPrint=function(options){
   choose.onclick=async()=>{choose.disabled=true;try{const selected=await native.ChooseExportDirectory(exportDirectory);if(selected){exportDirectory=selected;window.localStorage?.setItem('parallel.exportDirectory',selected);folderInput.value=selected;reset.disabled=false}}catch(e){message('Не удалось выбрать папку: '+(e.message||e))}finally{choose.disabled=false}};
   reset.onclick=()=>{exportDirectory='';window.localStorage?.removeItem('parallel.exportDirectory');folderInput.value='';reset.disabled=true;message('Папка экспорта сброшена. Windows предложит последнюю использованную папку.')};
  }
+ if(shareMax){
+  const chat=$('#print-max-chat'),token=$('#print-max-token'),status=$('#print-max-target'),details=$('#print-max-settings');
+  const connect=$('#print-max-connect'),disconnect=$('#print-max-disconnect');
+  const showTarget=target=>{
+   if(!status.isConnected)return;
+   maxTarget=target?.chatId?target:null;
+   chat.value=maxTarget?.chatId||'';
+   token.placeholder=maxTarget?'Токен сохранён. Введите новый для замены':'';
+   status.textContent=maxTarget?'Чат · '+maxTarget.title+' · '+maxTarget.chatId:'Чат MAX не настроен.';
+   updateActions();
+  };
+  const changeTarget=async action=>{
+   maxChanging=true;updateActions();
+   connect.disabled=disconnect.disabled=true;
+   status.textContent='Проверяю подключение MAX…';
+   try{showTarget(await action());token.value='';details.open=!maxTarget}
+   catch(e){status.textContent=(maxTarget?'Текущий чат · '+maxTarget.title+'. ':'')+(e.message||e)}
+   finally{maxChanging=false;connect.disabled=disconnect.disabled=false;if(status.isConnected)updateActions()}
+  };
+  connect.disabled=disconnect.disabled=true;
+  native.GetMAXTarget().then(showTarget).catch(e=>{status.textContent=e.message||e}).finally(()=>{connect.disabled=disconnect.disabled=false});
+  connect.onclick=()=>changeTarget(()=>native.ConfigureMAX(token.value,chat.value));
+  disconnect.onclick=()=>changeTarget(async()=>{await native.ClearMAXTarget();return null});
+ }
  async function savePDF(){
   const doc=new jspdf.jsPDF({orientation:prefs.orientation,unit:'mm',format:'a4',compress:true});
-  doc.setProperties({title:'Расписание '+printDate,creator:'Параллель '+printVersion});
+  doc.setProperties({title:scheduleExportName(prefs.view,printDate),creator:'Параллель '+printVersion});
   const width=(prefs.orientation==='portrait'?210:297)-prefs.margin*2;
   const sheets=$$('#paper-preview .print-compact-sheet');
   for(const [i,sheet] of sheets.entries()){
@@ -92,12 +127,12 @@ showPrint=function(options){
    if(i)doc.addPage('a4',prefs.orientation);
    doc.addImage(canvas,'PNG',prefs.margin,prefs.margin,width,canvas.height*width/canvas.width,undefined,'FAST');
   }
-  return download(`Расписание_${printDate}_A4_${prefs.orientation}_${sheets.length}л.pdf`,doc.output('blob'),'application/pdf');
+  return download(scheduleExportName(prefs.view,printDate)+'.pdf',doc.output('blob'),'application/pdf');
  }
  async function saveWord(){
   const doc=WordExport.build({school:db.meta.school,date:printDate,groups:pageGroups,rows,prefs,subject:displaySubject,teacher:l=>short(teacherName(l.teacherId)),className:l=>lookup('classes',l.classId)?.name||'',room:l=>PrintTools.roomNumber(l.roomId?roomName(l.roomId):''),groupLabel:PrintTools.groupLabel,profileLines:(ls,cid)=>prefs.view==='teachers'?ls.map((lesson,start)=>({lesson,lane:null,lanes:Math.max(1,ls.length),start,span:1})):printParts(ls,lookup('classes',cid)?.name)});
   const blob=await docx.Packer.toBlob(doc);
-  const saved=await download(`Расписание_${printDate}_A4_${prefs.orientation}.docx`,blob,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  const saved=await download(scheduleExportName(prefs.view,printDate)+'.docx',blob,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
   return saved===false?false:'Word сохранён. Разбиение страниц может отличаться от PDF.';
  }
  async function exportPrint(format,action,{fit=true}={}){
@@ -119,8 +154,9 @@ showPrint=function(options){
   finally{exporting=false;activeControls.forEach(control=>control.disabled=false);updateActions()}
  }
  function updateActions(){
-  for(const idx of [1,2,4,...shareMax?[5]:[]])$('#dialog-action-'+idx).disabled=exporting||!allFit;
+  for(const idx of [1,2,4])$('#dialog-action-'+idx).disabled=exporting||!allFit;
   $('#dialog-action-3').disabled=exporting||!classes.length;
+  if(shareMax)$('#dialog-action-5').disabled=exporting||!allFit||!maxTarget||maxChanging;
  }
  function store(){
   if(JSON.stringify(settings.printLayout)===JSON.stringify(prefs))return;

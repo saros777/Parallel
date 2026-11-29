@@ -30,6 +30,7 @@ type DesktopBridge struct {
 	statePackMS     atomic.Int64
 	store           *Store
 	projectMu       sync.Mutex
+	maxMu           sync.Mutex
 	projectSession  projectSession
 	pendingProject  *pendingProject
 	pendingRequests []string
