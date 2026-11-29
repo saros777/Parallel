@@ -1,0 +1,111 @@
+{
+  "version": "5.4.22",
+  "sourceCommit": "4821b707c4ab6d702c11b614b7ad206e1dc49faf",
+  "os": "Microsoft Windows NT 10.0.26100.0",
+  "installerFormat": "Windows Installer MSI",
+  "installerScripts": "none",
+  "applicationSignature": "NotSigned: no publisher code-signing certificate provided",
+  "sampleSubmission": "disabled; antivirus remains active",
+  "originalDetection": "5.1: Trojan:Win32/Wacatac.B!ml; cause unconfirmed; installer withdrawn",
+  "checks": {
+    "defenderInstallerAndExecutables": "passed; files retain Internet zone mark",
+    "msiInstallAndInstalledPayloadScan": "passed",
+    "secondInstanceDocumentRequest": "passed; second process exited, first window activated the queued document",
+    "firstInstalledLaunch": {
+      "stateReadMs": 14,
+      "frontend": {
+        "bootMs": 991.3999999999651,
+        "domReadyMs": 1503.6999999999534,
+        "fetchMs": 383.1000000000349,
+        "jsonMs": 8.700000000011642,
+        "normalizeMs": 2.2000000000116415,
+        "renderMs": 118.19999999995343,
+        "renderSignal": "animation-frame",
+        "signalMs": 1963.899999999965,
+        "visibility": "visible"
+      },
+      "statePackMs": 5,
+      "elapsedMs": 9531,
+      "observedReadyMs": 10412,
+      "stateIPCBytes": 154300,
+      "stateJSONBytes": 1367009
+    },
+    "regularLaunch": {
+      "stateReadMs": 250,
+      "frontend": {
+        "bootMs": 243.19999999995343,
+        "domReadyMs": 696.8999999999651,
+        "fetchMs": 303.6000000000349,
+        "jsonMs": 7,
+        "normalizeMs": 1.2999999999883585,
+        "renderMs": 141.59999999997672,
+        "renderSignal": "animation-frame",
+        "signalMs": 1183.5999999999767,
+        "visibility": "visible"
+      },
+      "statePackMs": 6,
+      "elapsedMs": 1724,
+      "observedReadyMs": 1790,
+      "stateIPCBytes": 154296,
+      "stateJSONBytes": 1367009
+    },
+    "applicationZipDefenderScan": "passed; portable archive and extracted executables",
+    "withoutInstallationLaunch": {
+      "stateReadMs": 206,
+      "frontend": {
+        "bootMs": 207.79999999998836,
+        "domReadyMs": 591.0999999999767,
+        "fetchMs": 248.69999999995343,
+        "jsonMs": 6.100000000034925,
+        "normalizeMs": 1.099999999976717,
+        "renderMs": 127.29999999998836,
+        "renderSignal": "animation-frame",
+        "signalMs": 973.7000000000116,
+        "visibility": "visible"
+      },
+      "statePackMs": 4,
+      "elapsedMs": 1445,
+      "observedReadyMs": 1537,
+      "stateIPCBytes": 154296,
+      "stateJSONBytes": 1367009
+    },
+    "installedNativeWindowIpcClose": "passed; verified 862-card recurring workbook baseline; no HTTP listener",
+    "afterRepairViaFileAssociation": {
+      "stateReadMs": 311,
+      "frontend": {
+        "bootMs": 154.09999999997672,
+        "domReadyMs": 607.2999999999884,
+        "fetchMs": 348.80000000004657,
+        "jsonMs": 4.7999999999883585,
+        "normalizeMs": 0.8999999999650754,
+        "renderMs": 98.70000000001164,
+        "renderSignal": "animation-frame",
+        "signalMs": 988.5,
+        "visibility": "visible"
+      },
+      "statePackMs": 3,
+      "elapsedMs": 1494,
+      "observedReadyMs": 1877,
+      "stateIPCBytes": 154408,
+      "stateJSONBytes": 1367069
+    },
+    "msiRepairAndExistingWorkspace": "passed",
+    "msiUninstallPreservesWorkspace": "passed",
+    "portableWindows11Arm64": "passed; same native ARM64 executable launched, rendered and closed under Windows 11 Arm",
+    "sourceArchiveDefenderScan": "passed"
+  },
+  "defender": {
+    "engine": "1.1.26100.4",
+    "platform": "4.18.26100.4",
+    "realTimeProtectionEnabled": false,
+    "signatures": "1.463.527.0",
+    "signaturesUpdated": "2026-11-29T09:49:49Z"
+  },
+  "startupBudgetsMs": {
+    "regularLaunch": 5000,
+    "firstWebViewProfile": 20000,
+    "fileAssociation": 8000
+  },
+  "verdict": "All specified checks passed in this environment. This does not clear the reported 5.1 detection or guarantee identical results on another device.",
+  "completedUtc": "2026-11-29T17:50:58.9178127Z"
+}
