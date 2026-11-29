@@ -26,23 +26,27 @@ const listed=scope=>Object.fromEntries(Reserve.rows(db,scope,day).map(l=>[l.id,R
 assert.deepEqual(listed('week'),{'removed':'removed','moves':'moves','sick':'sick','leave':'leave','pair-a':'removed','pair-b':'removed'});
 assert.deepEqual(listed('all'),{...listed('week'),later:'leave'});
 const before=structuredClone(db);
-const week=Reserve.reset(db,'week',day);
-assert.deepEqual(week.patches.map(p=>p.id),['removed']);
-assert.equal(week.patches[0].after.parked,false);
-assert.equal(week.blocked,3);
-assert.equal(week.absences,2);
-assert.deepEqual(Reserve.reset(db,'all',day).patches.map(p=>p.id),['removed','later']);
+const week=Reserve.rows(db,'week',day);
+const afterWeek={...db,discardedReserveIds:Reserve.discardedIds(db,week)};
+assert.deepEqual(Reserve.rows(afterWeek,'week',day),[]);
+assert.deepEqual(Reserve.rows(afterWeek,'all',day).map(l=>l.id),['later']);
+assert.deepEqual(E.effectiveRows(afterWeek,day,day).map(l=>l.id),['occupant','bottom','pair-occupant']);
+const afterAll={...afterWeek,discardedReserveIds:Reserve.discardedIds(afterWeek,Reserve.rows(afterWeek,'all',day))};
+assert.deepEqual(Reserve.rows(afterAll,'all',day),[]);
+assert.deepEqual(E.effective(afterAll).map(l=>l.id),['occupant','bottom','pair-occupant']);
+assert.deepEqual(afterAll.absences,before.absences);
+assert.deepEqual(Reserve.discardedIds(afterAll,week),afterAll.discardedReserveIds);
 assert.deepEqual(before,db);
 
 // Removing a single occurrence survives undo of the operation that parked it.
 const history=PM.historyEntry('Снятие',{overrides:{}},{overrides:{'pair-b':park('removed')}});
 db.overrides={'pair-b':park('removed')};
-db.discardedReserveIds=['pair-b'];
+db.discardedReserveIds=Reserve.discardedIds(db,[db.lessons.find(l=>l.id==='pair-b')]);
 PM.restoreHistory(db,history);
 assert(!E.effective(db).some(l=>l.id==='pair-b'));
 assert.equal(E.effectiveBetween(db,day,day).find(l=>l.id==='pair-a').blockId,null);
 assert(E.effective({...db,basePreview:true}).some(l=>l.id==='pair-b'));
-assert.deepEqual(Reserve.reset(db,'week',day).patches.map(p=>p.id),['removed','pair-a']);
+assert(Reserve.rows(db,'week',day).some(l=>l.id==='pair-a'));
 
 // Moving a generated reserve card from another week must survive a date-sliced
 // query (the grid and print/export read date slices).
@@ -52,4 +56,4 @@ const moved=E.effectiveBetween(recurring,next,next).filter(l=>l.id==='generated@
 assert.equal(moved.length,1);
 assert.equal(moved[0].slot,8);
 assert(!E.effectiveBetween(recurring,day,day).length);
-console.log('Dated reserve: sections, week and year scope, safe resets, permanent single-slot deletion, block survivor and cross-week projection passed');
+console.log('Dated reserve: sections, weekly and full bulk deletion, permanent single-slot deletion, block survivor and cross-week projection passed');

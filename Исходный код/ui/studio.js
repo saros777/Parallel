@@ -46,7 +46,7 @@ function studioGroup(l){
 }
 function studioTeacher(id){const t=lookup('teachers',id);return t?.shortName||short(t?.name||'Не назначен')}
 function studioBrief(l){return [lookup('classes',l.classId)?.name,lookup('subjects',l.subjectId)?.name,studioTeacher(l.teacherId),l.roomId?PrintTools.roomNumber(roomName(l.roomId)):'Без кабинета',studioGroup(l)].filter(Boolean).join(' · ')}
-card=function(l){
+card=function(l,{showDate=false}={}){
  const v=studioView(),parts=[];
  if(v.subject&&['general','classes'].includes(studioAxis))parts.push(studioSubject(l));
  if(v.subject&&['teachers','rooms'].includes(studioAxis))parts.push(studioSubject(l));
@@ -59,7 +59,8 @@ card=function(l){
  if(l.cycleWeeks===2)parts.push(l.cyclePhase?'II':'I');
  const color=lookup('teachers',l.teacherId)?.color||W.teacherColor(l.teacherId,db);
  const text=parts.join(' · ')||'·',measure=text+(quickRoom?' · '+roomText:'');
- const displaced=l.roomDisplaced&&!l.roomId,details=studioBrief(l)+(displaced?' · Кабинет снят при переназначении':'');
+ const displaced=l.roomDisplaced&&!l.roomId;
+ const details=studioBrief(l)+(displaced?' · Кабинет снят при переназначении':'')+(showDate?' · '+fmt(l.date)+' · урок '+l.slot:'');
  const pair=studioTeacherFocus()&&l.blockId?(l.blockOffset===0?' pair-start':' pair-next'):'';
  return `<button type="button" class="lesson studio-card${l.placementForced?' forced':''}${studioPick?.id===l.id?' picked':''}${displaced?' room-displaced':''}${pair}" data-lesson="${h(l.id)}" style="--subject-color:${h(color)};--text-length:${[...measure].length||1};--text-em:${typeof studioTextMeasure==='function'?studioTextMeasure(measure):1.8}" title="${h(details)}" aria-label="${h(details)}"><span class="studio-card-text">${h(text)}</span>${quickRoom?`<span class="studio-room-chip" data-room-chip="${h(l.id)}" title="${displaced?'Кабинет снят · назначить новый':'Изменить кабинет'}">${h(roomText)}</span>`:''}</button>`;
 };
@@ -311,11 +312,16 @@ function studioFilterRows(area,rows){
  const filtered=f.mode==='all'||!f.value?rows:rows.filter(l=>l[field]===f.value);
  return [...filtered].sort((a,b)=>String(lookup(f.mode==='teacher'?'teachers':f.mode==='subject'?'subjects':'classes',a[field])?.name||'').localeCompare(String(lookup(f.mode==='teacher'?'teachers':f.mode==='subject'?'subjects':'classes',b[field])?.name||''),'ru',{numeric:true})||a.slot-b.slot||a.date.localeCompare(b.date));
 }
+function studioTrayHeader(area,count,total){
+ const f=studioFilter(area);
+ const selectedLabel=f.value?(f.mode==='teacher'?studioTeacher(f.value):f.mode==='subject'?studioSubject({subjectId:f.value}):lookup('classes',f.value)?.name):'';
+ const button=(mode,text)=>`<button type="button" data-tray-filter="${area}" data-filter-mode="${mode}" class="${f.mode===mode?'active':''}" aria-pressed="${f.mode===mode}" title="${h(text)}">${h(f.mode===mode&&selectedLabel?text.split(' ')[0]+': '+selectedLabel:text)}</button>`;
+ return `<header><div class="tray-heading"><strong>${area==='side'?'Снятые':'Неразмещённые'} <span>${count}${count!==total?' / '+total:''}</span></strong>${area==='side'?studioReserveToggle():''}</div><span class="tray-filter-buttons" role="group" aria-label="Фильтр уроков">${button('all','Все')}${button('class','Классы')}${button('teacher','Учителя')}${button('subject','Предметы')}</span></header>`;
+}
 function studioTray(area,rows){
- if(area==='side'&&studioReserveActive())return studioReserveTray(rows);
- const f=studioFilter(area),items=studioFilterRows(area,rows),selectedLabel=f.value?(f.mode==='teacher'?studioTeacher(f.value):f.mode==='subject'?studioSubject({subjectId:f.value}):lookup('classes',f.value)?.name):'';
+ const f=studioFilter(area),items=studioFilterRows(area,rows);
+ if(area==='side'&&studioReserveActive())return studioReserveTray(items,rows.length);
  const label=l=>f.mode==='teacher'?studioTeacher(l.teacherId):f.mode==='subject'?(lookup('subjects',l.subjectId)?.name||'Предмет'):(lookup('classes',l.classId)?.name||'Класс');
- const button=(mode,text)=>`<button type="button" data-tray-filter="${area}" data-filter-mode="${mode}" class="${f.mode===mode?'active':''}" title="${h(text)}">${h(f.mode===mode&&selectedLabel?text.split(' ')[0]+': '+selectedLabel:text)}</button>`;
  const item=(l,withLabel=true)=>`<div class="tray-item">${withLabel?`<small>${h(label(l))}</small>`:''}${card(l)}</div>`;
  // In the default class view every right-hand row mirrors the matching
  // timetable row.  Keeping empty rows is intentional: a picked card can be
@@ -323,7 +329,7 @@ function studioTray(area,rows){
  const classRows=area==='side'&&f.mode==='all'&&['classes','general'].includes(studioAxis);
  const entityIds=new Set(studioEntities.map(e=>e.id)),shown=classRows?items.filter(l=>entityIds.has(l.classId)):items;
  const content=classRows?studioEntities.map(e=>`<div class="side-line" data-side-class="${h(e.id)}" aria-label="${h(e.name)}" title="${h(e.name)}" style="--row-factor:${studioRowFactor(e,'classes')}">${shown.filter(l=>l.classId===e.id).map(l=>item(l,false)).join('')}</div>`).join(''):(shown.map(l=>item(l)).join('')||'<p class="hint">Нет карточек для выбранного фильтра</p>');
- return `<header><div class="tray-heading"><strong>${area==='side'?'Снятые':'Неразмещённые'} <span>${shown.length}${shown.length!==rows.length?' / '+rows.length:''}</span></strong>${area==='side'?studioReserveToggle():''}</div><span class="tray-filter-buttons">${button('all','Все')}${button('class','Классы')}${button('teacher','Учителя')}${button('subject','Предметы')}</span></header><div class="studio-tray-content${classRows?' side-class-rows':''}"${classRows?' data-class-rows="true"':''}>${content}</div>`;
+ return `${studioTrayHeader(area,shown.length,rows.length)}<div class="studio-tray-content${classRows?' side-class-rows':''}"${classRows?' data-class-rows="true"':''}>${content}</div>`;
 }
 function studioFreeRooms(rows,d,slot,teacherId=null){
  const occupied=new Set(rows.filter(l=>!l.cancelled&&!l.parked&&!l.suspended&&l.date===d&&l.slot===slot&&l.roomId).map(l=>l.roomId));
@@ -340,7 +346,7 @@ renderSchedule=function(){
  const periodRows=(studioPeriod==='base'?E.effective(studioWork):E.effectiveBetween(studioWork,studioDates[0],studioDates.at(-1))).filter(l=>studioDates.includes(l.date));
  const categorized=studioReserveActive();
  const reserve=categorized?StudioReserve.read(studioWork,studioReserve.scope,date):null;
- const carried=reserve?reserve.reserved:studioPeriod==='weeks'?
+ const carried=reserve?RoomAllocator.resolve(studioWork,reserve.reserved):studioPeriod==='weeks'?
   [...new Map(E.effective(db).filter(l=>l.parkingArea==='side'&&!l.cancelled&&l.date<=studioDates.at(-1)).map(l=>[String(l.id).split('@')[0],l])).values()]:[];
  const known=new Map(periodRows.map(l=>[l.id,l]));
  for(const l of carried)if(!known.has(l.id))known.set(l.id,l);
@@ -463,7 +469,8 @@ function studioBindTrayFilters(){
 }
 function studioOpenTrayMenu(anchor,area,mode){
  document.querySelector('#studio-filter-menu')?.remove();
- const teachers=studioTeacherFocus()?db.teachers.filter(t=>!RoomAllocator.isStrictTeacher(settings.roomPolicy,t.id)):db.teachers;
+ const allTeachers=area==='side'&&studioReserveActive();
+ const teachers=studioTeacherFocus()&&!allTeachers?db.teachers.filter(t=>!RoomAllocator.isStrictTeacher(settings.roomPolicy,t.id)):db.teachers;
  const source=mode==='class'?db.classes:mode==='teacher'?teachers:db.subjects,current=studioFilter(area);
  const title=mode==='class'?'Выберите класс':mode==='teacher'?'Выберите учителя':'Выберите предмет';
  const rows=source.map(x=>({x,text:mode==='teacher'?studioTeacher(x.id):mode==='subject'?studioSubject({subjectId:x.id}):x.name})).sort((a,b)=>a.text.localeCompare(b.text,'ru',{numeric:true,sensitivity:'base'}));

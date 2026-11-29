@@ -28,7 +28,7 @@ import (
 //go:embed ui/* ui/fonts/* seed.json
 var bundled embed.FS
 
-const version = "5.4.24"
+const version = "5.4.25"
 const appID = "parallel-school-desktop"
 const scheduleBaselineRevision = 1
 

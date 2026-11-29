@@ -23,7 +23,7 @@ showPrint=function(options){
  let prefs=PrintTools.preferences(settings.printLayout?.schema===2?settings.printLayout:PrintTools.defaults),drawTimer,allFit=false,exporting=false;
  if(initialView==='teachers'||initialView==='classes')prefs.view=initialView;
  const native=window.DESKTOP?.native?window.go?.main?.DesktopBridge:null;
- const printVersion=window.DESKTOP?.version||'5.4.24';
+ const printVersion=window.DESKTOP?.version||'5.4.25';
  const shareMax=typeof native?.SendMAXSchedule==='function';
  let maxTarget=null,maxChanging=false;
  const shareControls=shareMax?`<fieldset class="print-fields print-export-max"><legend>Отправка в MAX</legend>
