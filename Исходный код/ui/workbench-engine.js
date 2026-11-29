@@ -28,26 +28,59 @@
   const resolved=E.resolvePatches(local,patches);
   return {patches:resolved,issues:E.newIssues(local,resolved)};
  }
- function transferRooms(db,rows,patches){
-  const edited=new Set(patches.map(p=>p.id)),bookings=[],displaced=new Map(),cleared=[];
-  const sameRoom=(a,b)=>a.roomId===b.roomId&&E.pairIssues(a,b,db).includes('Кабинет занят одновременно');
-  const withoutRoom=l=>({...l,roomId:null,roomMode:'manual',roomHint:null});
-  const assignments=patches.map(p=>{
-   const lesson=p.after;
-   if(lesson.roomMode!=='manual'||!lesson.roomId||!active(lesson))return p;
-   if(bookings.some(other=>sameRoom(lesson,other))){
-    cleared.push(lesson);
-    return {...p,after:withoutRoom(lesson)};
+ function transferRooms(db,rows,patches,mode='displace'){
+  const R=root.RoomAllocator||require('./room-engine.js');
+  const original=new Map(rows.map(l=>[l.id,l]));
+  const working=new Map(original),changes=new Map(),assigned=new Set(),cleared=new Map(),conflicts=[],forbidden=[];
+  const keepsBooking=(before,after)=>before.roomId===after.roomId&&before.roomMode===after.roomMode&&
+   before.date===after.date&&before.slot===after.slot&&active(before)===active(after)&&
+   before.cycleWeeks===after.cycleWeeks&&before.cyclePhase===after.cyclePhase;
+  const overlaps=(a,b)=>R.roomConflict(a,b,db)&&!R.explicitlyShared(a,b);
+  const pending=new Map();
+  for(const p of patches){
+   const lesson=p.after,reason=lesson.roomMode==='manual'?R.roomRestriction(db,lesson,lesson.roomId):'';
+   if(reason){forbidden.push({lesson,reason});continue}
+   pending.set(p.id,p);
+  }
+  const write=(lesson,before)=>{working.set(lesson.id,lesson);changes.set(lesson.id,{id:lesson.id,before:original.get(lesson.id)||before,after:lesson})};
+  const clear=lesson=>{
+   cleared.set(lesson.id,original.get(lesson.id)||lesson);
+   write({...lesson,roomId:null,roomMode:'manual',roomHint:null,roomShares:[],roomDisplaced:true},lesson);
+  };
+  const share=(lesson,token)=>{
+   const matches=Array.isArray(lesson.roomShares)?lesson.roomShares.filter(x=>x?.pair!==token.pair):[];
+   return {...lesson,roomMode:'manual',roomHint:null,roomDisplaced:false,roomShares:[...matches,token]};
+  };
+  for(const p of patches){
+   if(!pending.delete(p.id))continue;
+   const current=working.get(p.id)||p.before;
+   const roomShares=keepsBooking(current,p.after)&&Array.isArray(current.roomShares)?current.roomShares:[];
+   let lesson={...p.after,roomDisplaced:false,roomShares};
+   if(lesson.roomMode!=='manual'||!lesson.roomId){write(lesson,p.before);continue}
+   const occupied=[...working.values()].filter(other=>{
+    const upcoming=pending.get(other.id);
+    if(mode!=='free'&&upcoming&&!keepsBooking(other,upcoming.after))return false;
+    return overlaps(lesson,other);
+   });
+   if(occupied.length){
+    conflicts.push({lesson,occupied});
+    if(mode==='free')continue;
+    if(mode==='displace'&&occupied.some(other=>assigned.has(other.id))){
+     if([...working.values()].some(other=>assigned.has(other.id)&&overlaps(current,other)))clear(current);
+     continue;
+    }
+    for(const other of occupied){
+     if(mode==='share'){
+      const token=R.sharingToken(lesson,other,!!db.basePreview);
+      write(share(other,token),other);
+      lesson=share(lesson,token);
+     }else clear(other);
+    }
    }
-   bookings.push(lesson);
-   for(const other of rows){
-    if(edited.has(other.id)||displaced.has(other.id)||!sameRoom(lesson,other))continue;
-    displaced.set(other.id,{id:other.id,before:other,after:withoutRoom(other)});
-    cleared.push(other);
-   }
-   return p;
-  });
-  return {patches:[...assignments,...displaced.values()],cleared};
+   assigned.add(lesson.id);
+   write(lesson,p.before);
+  }
+  return {patches:[...changes.values()],cleared:[...cleared.values()],conflicts,forbidden};
  }
  function park(db,id,block=false){
   const rows=E.effective(db),old=rows.find(l=>l.id===id);

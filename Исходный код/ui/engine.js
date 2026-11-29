@@ -15,7 +15,7 @@ function patchedDB(db,patches){
  return work;
 }
 function resolvePatches(db,patches){
- if(!db.preferences?.roomPolicy?.enabled)return patches;
+ if(!root.RoomAllocator?.hasRules(db.preferences?.roomPolicy))return patches;
  const rows=new Map(effective(patchedDB(db,patches)).map(x=>[x.id,x]));
  return patches.map(p=>({...p,after:rows.get(p.id)||p.after}));
 }
@@ -86,11 +86,12 @@ function disjoint(a,b,db){
  return !!(ga&&gb&&ga!==gb);
 }
 function absenceFor(l,db){return !l.parked&&(db.absences||[]).find(a=>id(a.teacherId)===id(l.teacherId)&&a.startDate<=l.date&&a.endDate>=l.date&&l.slot>=(a.startSlot||1)&&l.slot<=(a.endSlot||20))}
+function sameTeachingBlock(a,b,db){return !!(a.teacherId&&a.teacherId===b.teacherId&&a.classId===b.classId&&a.subjectId===b.subjectId&&disjoint(a,b,db))}
 function pairIssues(a,b,db){
  if(a.id===b.id||a.cancelled||b.cancelled||!overlap(a,b))return [];
- const r=[],sharedBlock=a.teacherId&&a.teacherId===b.teacherId&&a.classId===b.classId&&a.subjectId===b.subjectId&&disjoint(a,b,db);
+ const r=[],sharedBlock=sameTeachingBlock(a,b,db);
  if(a.teacherId&&a.teacherId===b.teacherId&&!sharedBlock)r.push('Учитель занят одновременно');
- if(a.roomId&&a.roomId===b.roomId&&!sharedBlock)r.push('Кабинет занят одновременно');
+ if(a.roomId&&a.roomId===b.roomId&&!sharedBlock&&!root.RoomAllocator?.explicitlyShared(a,b))r.push('Кабинет занят одновременно');
  if(a.classId===b.classId&&!disjoint(a,b,db))r.push('Пересечение класса / состава подгрупп');
  return r;
 }
@@ -99,7 +100,7 @@ function conflicts(db,rows=effective(db)){
  for(const x of rows.filter(x=>!x.cancelled&&!x.parked&&!x.suspended)){
   (days[x.date+'|'+x.slot]??=[]).push(x);
   if(!x.teacherId)out.push({lessonIds:[x.id],date:x.date,kind:'Не назначен учитель'});
-  if(db.preferences?.roomPolicy?.enabled&&x.roomMode==='auto'&&!x.roomId)out.push({lessonIds:[x.id],date:x.date,kind:'Нет свободного кабинета'});
+  if(root.RoomAllocator?.needsRoom(db,x)&&x.roomMode==='auto'&&!x.roomId)out.push({lessonIds:[x.id],date:x.date,kind:'Нет свободного кабинета'});
   for(const kind of root.StudioModel?.restrictions(x,db)||[])out.push({lessonIds:[x.id],date:x.date,kind});
   if(absenceFor(x,db))out.push({lessonIds:[x.id],date:x.date,kind:'Назначен отсутствующий учитель'});
  }
@@ -112,7 +113,7 @@ function changeIssues(candidate,db,rows=effective(db),ignore=[]){
  const issues=root.StudioModel?root.StudioModel.restrictions(candidate,db):[];
  if(!candidate.cancelled&&!candidate.parked){
   if(absenceFor(candidate,db))issues.push('Учитель отмечен отсутствующим');
-  if(db.preferences?.roomPolicy?.enabled&&candidate.roomMode==='auto'&&!candidate.roomId)issues.push('Нет свободного кабинета: выберите другой слот или добавьте кабинет');
+  if(root.RoomAllocator?.needsRoom(db,candidate)&&candidate.roomMode==='auto'&&!candidate.roomId)issues.push('Нет свободного кабинета: выберите другой слот или добавьте кабинет');
   for(const other of rows)if(other.id!==candidate.id&&!ignore.includes(other.id))issues.push(...pairIssues(candidate,other,db));
   const cal=(db.calendar||[]).find(x=>x.classId===candidate.classId&&x.date===candidate.date);
   if(cal?.isHoliday)issues.push('В календаре ВШ этот день отмечен неучебным');
@@ -300,7 +301,7 @@ function optimize(db,date,options={}){
  const patches=resolvePatches(db,[...changes.values()]);
  return {patches,unresolved,errors:newIssues(db,patches)};
 }
-const api={id,addDays,effective,effectiveBetween,minutes,overlap,disjoint,absenceFor,pairIssues,conflicts,changeIssues,candidates,subjectFamily,slotInfo,rebuild,generateBase,validate,newIssues,transfer,optimize,patchedDB,resolvePatches,roomOnlyChange,profileKeys,profileNames,profileShort,classProfiles,profileAudience,profileRank,sortProfileRows,profileLines};
+const api={id,addDays,effective,effectiveBetween,minutes,overlap,disjoint,sameTeachingBlock,absenceFor,pairIssues,conflicts,changeIssues,candidates,subjectFamily,slotInfo,rebuild,generateBase,validate,newIssues,transfer,optimize,patchedDB,resolvePatches,roomOnlyChange,profileKeys,profileNames,profileShort,classProfiles,profileAudience,profileRank,sortProfileRows,profileLines};
 root.ScheduleEngine=api;
 if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

@@ -19,7 +19,7 @@ import (
 )
 
 // DesktopBridge reuses the validated store handlers via in-process IPC.
-// Native mode never listens on a TCP port and never launches a browser.
+// Native mode runs without a TCP listener.
 type DesktopBridge struct {
 	ready           atomic.Bool
 	initialised     chan struct{}
@@ -42,7 +42,7 @@ type DesktopBridge struct {
 	origin          string
 	dir             string
 	quit            func()
-	saveFile        func(string, []byte, string) (bool, error)
+	saveFile        func(string, []byte, string) (string, error)
 }
 type BridgeResponse struct {
 	Status int    `json:"status"`
@@ -146,18 +146,22 @@ func (b *DesktopBridge) ChooseExportDirectory(current string) (string, error) {
 	return b.chooseFolder(current)
 }
 func (b *DesktopBridge) SaveFile(name, data, defaultDirectory string) (bool, error) {
+	path, err := b.SaveExportFile(name, data, defaultDirectory)
+	return path != "", err
+}
+func (b *DesktopBridge) SaveExportFile(name, data, defaultDirectory string) (string, error) {
 	if err := b.awaitInitialised(); err != nil {
-		return false, err
+		return "", err
 	}
 	if b.saveFile == nil {
-		return false, errors.New("диалог сохранения недоступен")
+		return "", errors.New("диалог сохранения недоступен")
 	}
 	if len(data) > 128<<20 {
-		return false, errors.New("слишком большой файл")
+		return "", errors.New("слишком большой файл")
 	}
 	raw, err := base64.StdEncoding.DecodeString(data)
 	if err != nil {
-		return false, errors.New("неверный формат файла")
+		return "", errors.New("неверный формат файла")
 	}
 	return b.saveFile(filepath.Base(name), raw, defaultDirectory)
 }

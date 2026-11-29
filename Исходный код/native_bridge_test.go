@@ -72,12 +72,12 @@ func TestDesktopAssetsSelectNativeBeforeBoot(t *testing.T) {
 func TestDesktopSaveDialogAndShutdown(t *testing.T) {
 	b, _ := newDesktopBridge(t.TempDir())
 	called := false
-	b.saveFile = func(name string, data []byte, directory string) (bool, error) {
+	b.saveFile = func(name string, data []byte, directory string) (string, error) {
 		called = true
 		if name != "backup.json" || string(data) != "test" || directory != `C:\Exports` {
 			t.Fatal(name, string(data), directory)
 		}
-		return true, nil
+		return `C:\Exports\backup.json`, nil
 	}
 	b.chooseFolder = func(current string) (string, error) {
 		if current != `C:\Old` {
@@ -92,6 +92,14 @@ func TestDesktopSaveDialogAndShutdown(t *testing.T) {
 	ok, err := b.SaveFile("../backup.json", base64.StdEncoding.EncodeToString([]byte("test")), chosen)
 	if err != nil || !ok || !called {
 		t.Fatal(ok, err)
+	}
+	path, err := b.SaveExportFile("backup.json", base64.StdEncoding.EncodeToString([]byte("test")), chosen)
+	if err != nil || path != `C:\Exports\backup.json` {
+		t.Fatal(path, err)
+	}
+	b.saveFile = func(string, []byte, string) (string, error) { return "", nil }
+	if path, err = b.SaveExportFile("backup.json", base64.StdEncoding.EncodeToString([]byte("test")), chosen); err != nil || path != "" {
+		t.Fatal("Save dialog cancellation must return no path", path, err)
 	}
 	if _, err = b.SaveFile("bad.json", "not base64!", chosen); err == nil {
 		t.Fatal("Invalid file accepted")

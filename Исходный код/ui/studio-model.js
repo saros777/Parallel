@@ -15,7 +15,7 @@
  }
  function expand(db,start=null,end=null){
   const holidays=new Set((db.calendar||[]).filter(c=>c.isHoliday).map(c=>c.classId+'|'+c.date));
-  let rows=[...db.lessons,...(db.extraLessons||[])];
+  let rows=[...db.lessons];
   if(db.baseSchedule){
    const base=db.baseSchedule,baseEnd=add(base.week,6),original=db.lessons.filter(l=>l.date>=base.week&&l.date<=baseEnd);
    const byId=new Map(base.lessons.map(l=>[l.id,l])),sourceById=new Map(original.map(l=>[l.id,l]));
@@ -40,6 +40,11 @@
     rows.push({...t,id:t.id+'@'+d,date:d});
    }
   }else if(start&&end)rows=rows.filter(l=>(l.date>=start&&l.date<=end)||(db.overrides?.[l.id]?.date>=start&&db.overrides[l.id].date<=end));
+  // Recurring templates can move or replace original lessons. Dated additions
+  // keep their own coordinates, even when they have the same class and slot.
+  const extras=(db.extraLessons||[]).filter(l=>!start||!end||
+   (l.date>=start&&l.date<=end)||(db.overrides?.[l.id]?.date>=start&&db.overrides[l.id].date<=end));
+  rows.push(...extras);
   const courses=new Map((db.courses||[]).filter(c=>c.studioEdited).map(c=>[c.id,c]));
   return rows.map(l=>{const c=courses.get(l.courseId);return c?{...l,subjectId:c.subjectId,teacherId:c.teacherId,classId:c.classId,groupId:c.groupId||null,groupName:c.groupName||null}:l});
  }

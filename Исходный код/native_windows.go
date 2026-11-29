@@ -97,17 +97,17 @@ func runDesktop(dir string, initialPaths ...string) error {
 	bridge.chooseFolder = func(current string) (string, error) {
 		return wruntime.OpenDirectoryDialog(ctx, wruntime.OpenDialogOptions{Title: "Папка экспорта PDF, Word и таблиц", DefaultDirectory: existingDirectory(current)})
 	}
-	bridge.saveFile = func(name string, raw []byte, defaultDirectory string) (bool, error) {
+	bridge.saveFile = func(name string, raw []byte, defaultDirectory string) (string, error) {
 		ext := strings.ToLower(filepath.Ext(name))
 		pattern := "*" + ext
 		dest, err := wruntime.SaveFileDialog(ctx, wruntime.SaveDialogOptions{Title: "Сохранить файл", DefaultDirectory: existingDirectory(defaultDirectory), DefaultFilename: name, Filters: []wruntime.FileFilter{{DisplayName: strings.ToUpper(strings.TrimPrefix(ext, ".")) + " файл", Pattern: pattern}}})
 		if err != nil || dest == "" {
-			return false, err
+			return "", err
 		}
 		if err := atomicWrite(dest, raw); err != nil {
-			return false, err
+			return "", err
 		}
-		return true, nil
+		return dest, nil
 	}
 	messages := windows.DefaultMessages()
 	messages.MissingRequirements = "Параллель: системный компонент"

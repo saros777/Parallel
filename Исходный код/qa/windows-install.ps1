@@ -1,12 +1,12 @@
 param([switch]$PortableOnly)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$msi = Join-Path $root 'dist\Parallel-5.4.20-x64.msi'
+$msi = Join-Path $root 'dist\Parallel-5.4.21-x64.msi'
 $install = Join-Path $env:LOCALAPPDATA 'Programs\ParallelDesktop'
 $data = Join-Path $env:LOCALAPPDATA 'ParallelSchool'
 $scanner = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
 $report = [ordered]@{
-    version = '5.4.20'; sourceCommit = (git -C $root rev-parse HEAD)
+    version = '5.4.21'; sourceCommit = (git -C $root rev-parse HEAD)
     os = [Environment]::OSVersion.VersionString
     installerFormat = 'Windows Installer MSI'; installerScripts = 'none'
     applicationSignature = 'NotSigned: no publisher code-signing certificate provided'
@@ -26,7 +26,7 @@ function Invoke-Msi([string]$Operation, [string]$LogName) {
         throw "MSI $Operation failed with exit $($p.ExitCode)"
     }
 }
-$project = Join-Path $env:RUNNER_TEMP 'Parallel-5.4.20-School.parallel'
+$project = Join-Path $env:RUNNER_TEMP 'Parallel-5.4.21-School.parallel'
 function Write-Fixture([string]$Marker = '') {
     $rawPath = Join-Path $env:RUNNER_TEMP 'parallel-fixture-state.json'
     node (Join-Path $PSScriptRoot 'project-fixture.cjs') $rawPath
@@ -55,10 +55,12 @@ function Run-NativeWindow([switch]$Association, [switch]$Warm, [string]$Executab
     Remove-Item -LiteralPath $timingPath -ErrorAction SilentlyContinue
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $app = if ($Association) { Start-Process $project -PassThru } else { Start-Process $Executable -PassThru }
+    $secondary = $null
     try {
         $ready = $false
         $forwarded = $false
-        $secondary = $null
+        $timing = $null
+        $recovery = $null
         $statePath = Join-Path $data 'workspace.json'
         for ($i = 0; $i -lt 160; $i++) {
             Start-Sleep -Milliseconds 250
@@ -69,21 +71,24 @@ function Run-NativeWindow([switch]$Association, [switch]$Warm, [string]$Executab
                 $forwarded = $true
             }
             if ($app.MainWindowHandle -ne 0 -and (Test-Path $timingPath)) {
-                try {
-                    $timing = Get-Content -Raw $timingPath | ConvertFrom-Json
-                    if ($timing.stateJSONBytes -gt 0 -and $timing.stateIPCBytes -gt 0) {
-                        if ($forwarded) {
-                            $recovery = Get-Content -Raw $statePath | ConvertFrom-Json
-                            if ($recovery.revision -lt 1 -or -not $recovery.project -or $recovery.project.path -ne $project) { continue }
-                            if (-not $secondary.WaitForExit(1000) -or $secondary.ExitCode -ne 0) { throw 'Second instance did not forward the document request' }
-                            $report.checks.secondInstanceDocumentRequest = 'passed; second process exited, first window activated the queued document'
-                        }
-                        $ready = $true; break
-                    }
-                } catch { }
+                try { $timing = Get-Content -Raw $timingPath | ConvertFrom-Json } catch { continue }
+                if ($timing.version -ne $report.version) { throw "Unexpected native version: $($timing.version)" }
+                if ($timing.stateJSONBytes -le 0 -or $timing.stateIPCBytes -le 0) { continue }
+                if ($forwarded) {
+                    $secondary.Refresh()
+                    if ($secondary.HasExited -and $secondary.ExitCode -ne 0) { throw "Second instance exited with code $($secondary.ExitCode)" }
+                    try { $recovery = Get-Content -Raw $statePath | ConvertFrom-Json } catch { continue }
+                    if (-not $secondary.HasExited -or $recovery.revision -lt 1 -or -not $recovery.project -or $recovery.project.path -ne $project) { continue }
+                    $report.checks.secondInstanceDocumentRequest = 'passed; second process exited, first window activated the queued document'
+                }
+                $ready = $true
+                break
             }
         }
-        if (-not $ready) { throw 'Installed application did not complete frontend IPC/rendering' }
+        if (-not $ready) {
+            $secondaryExited = if ($secondary) { $secondary.HasExited } else { $false }
+            throw "Native startup timed out (window=$($app.MainWindowHandle -ne 0), renderSignal=$($timing.frontend.renderSignal), secondaryStarted=$forwarded, secondaryExited=$secondaryExited, recoveryRevision=$($recovery.revision))"
+        }
         $watch.Stop()
         Write-Output "::notice title=Native ready::$($timing | ConvertTo-Json -Compress)"
         if ($timing.stateIPCBytes -gt $timing.stateJSONBytes / 3) { throw 'Native IPC did not compress the full database' }
@@ -95,7 +100,10 @@ function Run-NativeWindow([switch]$Association, [switch]$Warm, [string]$Executab
         Start-Sleep -Milliseconds 250 # Allow the committed IPC reply to finish updating the document view.
         if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(15000)) { throw 'Installed application did not save and close' }
         if ($app.ExitCode -ne 0) { throw "Native application failed at close: $($app.ExitCode)" }
-    } finally { if (-not $app.HasExited) { $app.Kill() } }
+    } finally {
+        if ($secondary -and -not $secondary.HasExited) { $secondary.Kill() }
+        if (-not $app.HasExited) { $app.Kill() }
+    }
 }
 function Test-PortableArchive([switch]$Scan, [switch]$Arm64) {
     $portable = Join-Path $root 'dist\portable'
@@ -113,7 +121,7 @@ function Test-PortableArchive([switch]$Scan, [switch]$Arm64) {
         } finally { $reader.Dispose() }
         $paths += $exe
     }
-    $appZip = Join-Path $root 'dist\Parallel-5.4.20-Portable.zip'
+    $appZip = Join-Path $root 'dist\Parallel-5.4.21-Portable.zip'
     Compress-Archive -LiteralPath $paths -DestinationPath $appZip -Force
     $unpacked = Join-Path $env:RUNNER_TEMP 'parallel-without-install'
     Expand-Archive -LiteralPath $appZip -DestinationPath $unpacked
@@ -174,8 +182,8 @@ try {
     $report.checks.msiInstallAndInstalledPayloadScan = 'passed'
     Write-Fixture
     Write-Output '::notice title=Schedule fixture::Full original database prepared'
-    Copy-Item -LiteralPath $project -Destination (Join-Path $root 'dist\Parallel-5.4.20-School.parallel')
-    Scan-Path (Join-Path $root 'dist\Parallel-5.4.20-School.parallel')
+    Copy-Item -LiteralPath $project -Destination (Join-Path $root 'dist\Parallel-5.4.21-School.parallel')
+    Scan-Path (Join-Path $root 'dist\Parallel-5.4.21-School.parallel')
     Run-NativeWindow
     Run-NativeWindow -Warm
     Test-PortableArchive -Scan
@@ -209,7 +217,7 @@ try {
     if ($threats.Count) { throw "Defender recorded detections: $(($threats | ForEach-Object ThreatName) -join ', ')" }
     $report.verdict = 'All specified checks passed in this environment. This does not clear the reported 5.1 detection or guarantee identical results on another device.'
     $report.completedUtc = [DateTime]::UtcNow.ToString('o')
-    $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $root 'dist\Parallel-5.4.20-Verification.json') -Encoding utf8NoBOM
+    $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $root 'dist\Parallel-5.4.21-Verification.json') -Encoding utf8NoBOM
 } catch {
     $message = $_.Exception.Message -replace '[\r\n]+',' '
     Write-Output "::error title=Windows installer validation failed::$message"
