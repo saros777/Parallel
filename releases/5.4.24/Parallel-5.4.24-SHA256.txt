@@ -1,0 +1,5 @@
+48a7c430ec1ced37fa33134f7b5d9ce54fbaace2b4293b7c3100cbfac2768311  Parallel-5.4.24-Portable.zip
+56ddb0898d45f829f659eed6dddd139a7f11a45f71198f93f7176f81fecdd459  Parallel-5.4.24-School.parallel
+a19c7e61787212eddf10c1a803221b6db898f4890fe07dbfd0eeb4a6e7ca0e27  Parallel-5.4.24-Source.zip
+e8f2fe9005fb142a874e2de8bda2f84263eea281e865d34e2e6f6fd77d1f45c3  Parallel-5.4.24-Verification.json
+fd4a0995988485d215f0b04886f9c3010785244065c2e54337d79d2308d8dee2  Parallel-5.4.24-x64.msi

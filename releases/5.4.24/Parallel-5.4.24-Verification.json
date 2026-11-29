@@ -1,0 +1,111 @@
+{
+  "version": "5.4.24",
+  "sourceCommit": "8117c5ef3be11478ac97daae9e72f0e87a3df229",
+  "os": "Microsoft Windows NT 10.0.26100.0",
+  "installerFormat": "Windows Installer MSI",
+  "installerScripts": "none",
+  "applicationSignature": "NotSigned: no publisher code-signing certificate provided",
+  "sampleSubmission": "disabled; antivirus remains active",
+  "originalDetection": "5.1: Trojan:Win32/Wacatac.B!ml; cause unconfirmed; installer withdrawn",
+  "checks": {
+    "defenderInstallerAndExecutables": "passed; files retain Internet zone mark",
+    "msiInstallAndInstalledPayloadScan": "passed",
+    "secondInstanceDocumentRequest": "passed; second process exited, first window activated the queued document",
+    "firstInstalledLaunch": {
+      "frontend": {
+        "bootMs": 1055.399999999965,
+        "domReadyMs": 1435.2999999999884,
+        "fetchMs": 281.29999999998836,
+        "jsonMs": 5.5,
+        "normalizeMs": 1.5,
+        "renderMs": 91.5,
+        "renderSignal": "animation-frame",
+        "signalMs": 1897.2999999999884,
+        "visibility": "visible"
+      },
+      "stateReadMs": 7,
+      "stateJSONBytes": 1367009,
+      "stateIPCBytes": 154300,
+      "elapsedMs": 10807,
+      "statePackMs": 4,
+      "observedReadyMs": 11634
+    },
+    "regularLaunch": {
+      "frontend": {
+        "bootMs": 132.20000000001164,
+        "domReadyMs": 429.70000000001164,
+        "fetchMs": 202.69999999995343,
+        "jsonMs": 3.900000000023283,
+        "normalizeMs": 0.9000000000232831,
+        "renderMs": 90,
+        "renderSignal": "animation-frame",
+        "signalMs": 732.2999999999884,
+        "visibility": "visible"
+      },
+      "stateReadMs": 173,
+      "stateJSONBytes": 1367009,
+      "stateIPCBytes": 154300,
+      "elapsedMs": 1192,
+      "statePackMs": 2,
+      "observedReadyMs": 1270
+    },
+    "applicationZipDefenderScan": "passed; portable archive and extracted executables",
+    "withoutInstallationLaunch": {
+      "frontend": {
+        "bootMs": 125.09999999997672,
+        "domReadyMs": 401.79999999998836,
+        "fetchMs": 199.30000000004657,
+        "jsonMs": 3.8999999999650754,
+        "normalizeMs": 0.9000000000232831,
+        "renderMs": 72.59999999997672,
+        "renderSignal": "animation-frame",
+        "signalMs": 666.5,
+        "visibility": "visible"
+      },
+      "stateReadMs": 165,
+      "stateJSONBytes": 1367009,
+      "stateIPCBytes": 154300,
+      "elapsedMs": 1071,
+      "statePackMs": 4,
+      "observedReadyMs": 1410
+    },
+    "installedNativeWindowIpcClose": "passed; verified 862-card recurring workbook baseline; no HTTP listener",
+    "afterRepairViaFileAssociation": {
+      "frontend": {
+        "bootMs": 129.90000000002328,
+        "domReadyMs": 389.70000000001164,
+        "fetchMs": 186,
+        "jsonMs": 4.199999999953434,
+        "normalizeMs": 0.9000000000232831,
+        "renderMs": 68.70000000001164,
+        "renderSignal": "animation-frame",
+        "signalMs": 646.7999999999884,
+        "visibility": "visible"
+      },
+      "stateReadMs": 157,
+      "stateJSONBytes": 1367069,
+      "stateIPCBytes": 154408,
+      "elapsedMs": 989,
+      "statePackMs": 3,
+      "observedReadyMs": 1159
+    },
+    "msiRepairAndExistingWorkspace": "passed",
+    "msiUninstallPreservesWorkspace": "passed",
+    "portableWindows11Arm64": "passed; same native ARM64 executable launched, rendered and closed under Windows 11 Arm",
+    "sourceArchiveDefenderScan": "passed"
+  },
+  "defender": {
+    "engine": "1.1.26100.4",
+    "platform": "4.18.26100.4",
+    "realTimeProtectionEnabled": false,
+    "signatures": "1.463.529.0",
+    "signaturesUpdated": "2026-11-29T12:43:51Z"
+  },
+  "startupBudgetsMs": {
+    "firstWebViewProfile": 20000,
+    "regularLaunch": 5000,
+    "fileAssociation": 8000
+  },
+  "verdict": "All specified checks passed in this environment. This does not clear the reported 5.1 detection or guarantee identical results on another device.",
+  "completedUtc": "2026-11-29T19:25:09.4594036Z"
+}
