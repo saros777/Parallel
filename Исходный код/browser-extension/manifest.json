@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Параллель — Фото для чата",
+  "version": "1.0.0",
+  "description": "Прикрепляет фото расписания к черновику в MAX Web или Telegram Web. Отправку выбираете вы.",
+  "permissions": ["scripting"],
+  "host_permissions": ["https://web.max.ru/*", "https://web.telegram.org/*"],
+  "background": {"service_worker": "worker.js"},
+  "content_scripts": [{
+    "matches": ["http://127.0.0.1/parallel-photo/v1/*"],
+    "js": ["handoff.js"]
+  }]
+}

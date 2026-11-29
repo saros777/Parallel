@@ -1,0 +1,117 @@
+/* Real Chromium extension, local handoff and isolated fixtures for both web clients. */
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const http=require('node:http');
+const os=require('node:os');
+const path=require('node:path');
+const {randomBytes}=require('node:crypto');
+
+const prefix='/parallel-photo/v1/';
+const markup=(type,title)=>`<!doctype html><meta charset="utf-8">
+<div style="background:#ddd;width:260px;position:absolute;height:100%;left:0;top:0">Диалоги · Чат школы</div>
+<header style="position:absolute;top:0;left:265px;right:0;height:58px"><span>${title}</span></header>
+<div style="position:absolute;bottom:25px;left:280px;right:20px"><div role="textbox" contenteditable="true" style="border:1px solid;height:36px"></div>
+${type==='max'?'<input type="file" accept="image/jpeg,image/png,video/mp4" hidden>':''}
+<button id="send">Отправить</button></div>
+<script>
+ window.sent=0;
+ document.getElementById('send').onclick=()=>window.sent++;
+ function preview(photo) {
+  if(!photo)return;
+  window.received={name:photo.name,mime:photo.type,size:photo.size};
+  const section=document.createElement('section');
+  section.setAttribute('role','dialog');
+  const image=document.createElement('img');
+  image.width=100;image.height=100;image.src=URL.createObjectURL(photo);section.append(image);
+  document.body.append(section);
+ }
+ const input=document.querySelector('input[type=file]');
+ if(input)input.addEventListener('change',()=>preview(input.files[0]));
+ document.addEventListener('paste',event=>preview(event.clipboardData.files[0]));
+</script>`;
+const destination={
+ max:{url:'https://web.max.ru/',title:'Чат школы'},
+ telegram:{url:'https://web.telegram.org/k/#-100837',title:'Расписание'},
+};
+const name='Расписание Классы 2026-11-17.jpg';
+
+(async()=>{
+ const profile=await fs.mkdtemp(path.join(os.tmpdir(),'parallel-chat-qa-'));
+ const ext=path.join(profile,'extension');
+ await fs.cp(path.join(__dirname,'..','browser-extension'),ext,{recursive:true});
+ let browser;
+ const jobs=new Map();
+ const server=http.createServer((req,res)=>{
+  const [ticket,action]=req.url.slice(prefix.length).split('/');
+  const job=jobs.get(ticket);
+  if(!job){res.writeHead(404).end();return}
+  if(!action){res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<p id="status"></p>');return}
+  if(req.headers['x-parallel-photo']!=='1'){res.writeHead(404).end();return}
+  if(action==='job'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify(job.draft));return}
+  if(action==='result'){
+   assert.equal(req.headers.origin,'http://127.0.0.1:'+server.address().port);
+   req.setEncoding('utf8');
+   let body='';
+   req.on('data',chunk=>body+=chunk);
+   req.on('end',()=>{res.writeHead(204).end();job.resolve(JSON.parse(body).status)});
+   return;
+  }
+  res.writeHead(404).end();
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try {
+  browser=await chromium.launchPersistentContext(path.join(profile,'browser'),{channel:'chromium',executablePath:process.env.CHROMIUM_PATH||undefined,
+   args:['--no-sandbox','--disable-extensions-except='+ext,'--load-extension='+ext],
+   ignoreDefaultArgs:['--disable-extensions','--disable-component-extensions-with-background-pages'],
+   viewport:{width:1280,height:720}
+  });
+  const imagePage=await browser.newPage();
+  const data=await imagePage.evaluate(()=>{
+   const canvas=document.createElement('canvas');canvas.width=canvas.height=100;
+   const paint=canvas.getContext('2d');paint.fillStyle='#397291';paint.fillRect(0,0,100,100);
+   return canvas.toDataURL('image/jpeg').split(',')[1];
+  });
+  await imagePage.close();
+  const size=Buffer.from(data,'base64').length;
+  await browser.route('https://web.max.ru/**',route=>route.fulfill({contentType:'text/html',body:markup('max','Чат школы')}));
+  await browser.route('https://web.telegram.org/**',route=>route.fulfill({contentType:'text/html',body:markup('telegram','Расписание')}));
+  async function issue(service,overrides={}){
+   const ticket=randomBytes(24).toString('hex');
+   const draft={service,...destination[service],name,data,...overrides};
+   const result=new Promise(resolve=>jobs.set(ticket,{draft,resolve}));
+   const handoff=await browser.newPage();
+   await handoff.goto('http://127.0.0.1:'+server.address().port+prefix+ticket);
+   let timer;
+   try {
+    return await Promise.race([result,new Promise((_,reject)=>{timer=setTimeout(async()=>{
+     reject(Error('No browser response: '+(await handoff.locator('#status').textContent()).trim()));
+    },18000)})]);
+   } finally {clearTimeout(timer);jobs.delete(ticket);await handoff.close()}
+  }
+  const max=await browser.newPage();
+  await max.goto(destination.max.url);
+  assert.equal(await issue('max',{title:'Другой чат'}),'wrong-chat');
+  assert.equal(await max.evaluate(()=>window.received),undefined);
+  const another=await browser.newPage();
+  await another.goto(destination.max.url);
+  assert.equal(await issue('max'),'ambiguous');
+  await another.close();
+  assert.equal(await issue('max'),'attached');
+  assert.deepEqual(await max.evaluate(()=>window.received),{name,mime:'image/jpeg',size});
+  assert.equal(await max.evaluate(()=>window.sent),0);
+  assert.equal(await issue('max'),'busy');
+  await max.close();
+  assert.equal(await issue('telegram'),'attached');
+  const telegram=browser.pages().find(page=>page.url()===destination.telegram.url);
+  assert(telegram);
+  assert.deepEqual(await telegram.evaluate(()=>window.received),{name,mime:'image/jpeg',size});
+  assert.equal(await telegram.evaluate(()=>window.sent),0);
+  assert.equal(await issue('telegram',{url:'https://t.me/School'}),'failed');
+  console.log('Chromium extension: MAX photo input, Telegram photo paste, exact chat matching, ambiguous and busy states, no Send clicks');
+ } finally {
+  await browser?.close();
+  await new Promise(resolve=>server.close(resolve));
+  await fs.rm(profile,{recursive:true,force:true});
+ }
+})().catch(e=>{console.error(e);process.exitCode=1});

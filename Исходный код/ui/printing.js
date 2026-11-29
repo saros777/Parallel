@@ -9,10 +9,10 @@ async function capturePrintCanvas(node,{className='pdf-capture',scale=3,copyClas
  finally{capture.remove()}
 }
 function scheduleExportName(view,date){return `Расписание ${view==='teachers'?'Учителя':'Классы'} ${date}`}
-async function createScheduleJPEG(preview,date,view,limit=12000){
+async function createScheduleJPEG(preview,date,view,limit=12000,pixelLimit=32e6){
  const {width,height}=preview.getBoundingClientRect();
  // Keep a whole multi-sheet schedule within common browser and viewer canvas limits.
- const scale=Math.min(3,Math.min(8192,limit)/width,limit/height,Math.sqrt(32e6/(width*height)));
+ const scale=Math.min(3,Math.min(8192,limit)/width,limit/height,Math.sqrt(pixelLimit/(width*height)));
  const canvas=await capturePrintCanvas(preview,{className:'jpeg-capture',copyClass:'print-image',scale});
  const blob=await new Promise((resolve,reject)=>canvas.toBlob(result=>result?resolve(result):reject(Error('Не удалось создать файл JPEG')),'image/jpeg',.94));
  return {name:scheduleExportName(view,date)+'.jpg',blob,date};
@@ -23,10 +23,25 @@ showPrint=function(options){
  let prefs=PrintTools.preferences(settings.printLayout?.schema===2?settings.printLayout:PrintTools.defaults),drawTimer,allFit=false,exporting=false;
  if(initialView==='teachers'||initialView==='classes')prefs.view=initialView;
  const native=window.DESKTOP?.native?window.go?.main?.DesktopBridge:null;
- const printVersion=window.DESKTOP?.version||'5.4.25';
+ const printVersion=window.DESKTOP?.version||'5.4.26';
  const shareMax=typeof native?.SendMAXSchedule==='function';
+ const shareWeb=typeof native?.OpenChatPhoto==='function'&&typeof native?.ValidateChatDestination==='function';
+ const messengers={max:'MAX',telegram:'Telegram'};
+ const webAction=shareMax?6:5;
+ const webPreferences=window.localStorage;
+ let webService=webPreferences.getItem('parallel.webMessenger')==='telegram'?'telegram':'max';
+ let webTarget=null,webChanging=false;
+ const webControls=shareWeb?`<fieldset class="print-fields print-web-chat"><legend>Фото в веб-чат</legend>
+ <label class="field">Мессенджер<select id="print-web-service"><option value="max">MAX Web</option><option value="telegram">Telegram Web</option></select></label>
+ <p id="print-web-target" role="status"></p>
+ <details id="print-web-settings"><summary>Настроить чат</summary>
+ <label class="field">Название из заголовка чата<input id="print-web-title" type="text" maxlength="160" autocomplete="off"></label>
+ <label class="field">Адрес открытого чата<input id="print-web-url" type="url" maxlength="2048" autocomplete="off" spellcheck="false"></label>
+ <button type="button" id="print-web-save">Сохранить чат</button>
+ </details>
+ <small>Для прикрепления нужно расширение «Параллель — Фото для чата» в браузере по умолчанию. Для вставки через Ctrl+V используйте копирование фото.</small></fieldset>`:'';
  let maxTarget=null,maxChanging=false;
- const shareControls=shareMax?`<fieldset class="print-fields print-export-max"><legend>Отправка в MAX</legend>
+ const shareControls=shareMax?`<fieldset class="print-fields print-export-max"><legend>Бот MAX</legend>
  <p id="print-max-target" role="status">Загружаю подключение…</p>
  <details id="print-max-settings"><summary>Настроить чат и бота</summary>
  <label class="field">ID чата<input id="print-max-chat" type="text" autocomplete="off"></label>
@@ -59,7 +74,7 @@ showPrint=function(options){
  <label class="checkbox-line"><input id="paper-fit" type="checkbox" ${checked('fit')}>Уместить в выбранный макет</label>
  <fieldset class="print-fields"><legend>Содержимое ячейки</legend>${[['subject','Предмет'],['className','Класс (в печати по учителям)'],['room','Номер кабинета без названия'],['teacher','Учитель (в печати по классам)'],['group','Подгруппа / профиль'],['abbreviate','Сокращения предметов'],['banding','Лёгкая заливка параллелей / строк']].map(([k,v])=>`<label class="checkbox-line"><input type="checkbox" data-print-field="${k}" ${checked(k)}>${v}</label>`).join('')}</fieldset>
  <button id="paper-reset">Сброс: книжный, все классы</button>
- <p id="print-fit-status" role="status"></p><p class="hint">Для обычной печати используйте A4 и масштаб 100%, выключите колонтитулы. «—» обозначает урок без кабинета.</p>${shareControls}
+ <p id="print-fit-status" role="status"></p><p class="hint">Для обычной печати используйте A4 и масштаб 100%, выключите колонтитулы. «—» обозначает урок без кабинета.</p>${webControls}${shareControls}
  </div><div class="print-preview-wrap"><div class="print-preview-label">Так будет выглядеть печать · номер справа, без названия кабинета</div><div class="print-preview-scroll"><div id="paper-preview"></div></div></div></div>`,[
  {text:'Сохранить настройки',action:()=>{readControls();store();$('#dialog').close()}},
  {text:'Печать',action:()=>{
@@ -81,7 +96,11 @@ showPrint=function(options){
   const {blob}=await createScheduleJPEG($('#paper-preview'),printDate,prefs.view,7680);
   await native.SendMAXSchedule(target.chatId,prefs.view,printDate,ParallelWire.toBase64(new Uint8Array(await blob.arrayBuffer())));
   return 'Расписание отправлено в MAX · '+target.title;
- })}]:[]
+ })}]:[],
+ ...shareWeb?[
+  {text:'Прикрепить фото',action:()=>openWebPhoto(false)},
+  {text:'Скопировать фото и открыть чат',action:()=>openWebPhoto(true)}
+ ]:[]
  ]);
  const modal=$('#dialog');
  const stopCancel=event=>{if(exporting)event.preventDefault()};
@@ -92,6 +111,33 @@ showPrint=function(options){
   const folderInput=$('#print-export-directory'),choose=$('#print-export-choose'),reset=$('#print-export-reset');
   choose.onclick=async()=>{choose.disabled=true;try{const selected=await native.ChooseExportDirectory(exportDirectory);if(selected){exportDirectory=selected;window.localStorage?.setItem('parallel.exportDirectory',selected);folderInput.value=selected;reset.disabled=false}}catch(e){message('Не удалось выбрать папку: '+(e.message||e))}finally{choose.disabled=false}};
   reset.onclick=()=>{exportDirectory='';window.localStorage?.removeItem('parallel.exportDirectory');folderInput.value='';reset.disabled=true;message('Папка экспорта сброшена. Windows предложит последнюю использованную папку.')};
+ }
+ if(shareWeb){
+  const service=$('#print-web-service'),title=$('#print-web-title'),address=$('#print-web-url');
+  const save=$('#print-web-save'),details=$('#print-web-settings'),status=$('#print-web-target');
+  const storageKey=()=> 'parallel.webChat.'+webService;
+  const showTarget=()=>{
+   try{webTarget=JSON.parse(webPreferences.getItem(storageKey()))}catch{webTarget=null}
+   title.value=webTarget?.title||'';
+   address.value=webTarget?.url||'';
+   address.placeholder=webService==='max'?'https://web.max.ru/':'https://web.telegram.org/a/#…';
+   status.textContent=webTarget?.title?'Чат · '+webTarget.title:'Укажите чат для '+messengers[webService]+'.';
+   details.open=!webTarget;
+   updateActions();
+  };
+  service.value=webService;
+  service.onchange=()=>{webService=service.value;webPreferences.setItem('parallel.webMessenger',webService);showTarget()};
+  save.onclick=async()=>{
+   const target={url:address.value.trim(),title:title.value.trim()};
+   webChanging=true;service.disabled=save.disabled=true;updateActions();
+   try{
+    await native.ValidateChatDestination(webService,target.url,target.title);
+    webPreferences.setItem(storageKey(),JSON.stringify(target));
+    showTarget();
+   }catch(e){status.textContent=e.message||String(e)}
+   finally{webChanging=false;service.disabled=save.disabled=false;updateActions()}
+  };
+  showTarget();
  }
  if(shareMax){
   const chat=$('#print-max-chat'),token=$('#print-max-token'),status=$('#print-max-target'),details=$('#print-max-settings');
@@ -116,6 +162,14 @@ showPrint=function(options){
   native.GetMAXTarget().then(showTarget).catch(e=>{status.textContent=e.message||e}).finally(()=>{connect.disabled=disconnect.disabled=false});
   connect.onclick=()=>changeTarget(()=>native.ConfigureMAX(token.value,chat.value));
   disconnect.onclick=()=>changeTarget(async()=>{await native.ClearMAXTarget();return null});
+ }
+ function openWebPhoto(clipboard){
+  return exportPrint('фото для '+messengers[webService],async()=>{
+   const target=webTarget;
+   if(!target?.url)throw Error('Сначала настройте чат');
+   const {blob}=await createScheduleJPEG($('#paper-preview'),printDate,prefs.view,7680,21e6);
+   return native.OpenChatPhoto(webService,target.url,target.title,prefs.view,printDate,ParallelWire.toBase64(new Uint8Array(await blob.arrayBuffer())),clipboard);
+  });
  }
  async function savePDF(){
   const doc=new jspdf.jsPDF({orientation:prefs.orientation,unit:'mm',format:'a4',compress:true});
@@ -157,6 +211,11 @@ showPrint=function(options){
   for(const idx of [1,2,4])$('#dialog-action-'+idx).disabled=exporting||!allFit;
   $('#dialog-action-3').disabled=exporting||!classes.length;
   if(shareMax)$('#dialog-action-5').disabled=exporting||!allFit||!maxTarget||maxChanging;
+  if(shareWeb){
+   const attach=$('#dialog-action-'+webAction),copy=$('#dialog-action-'+(webAction+1));
+   attach.textContent='Прикрепить фото в '+messengers[webService];
+   attach.disabled=copy.disabled=exporting||!allFit||!webTarget?.url||webChanging;
+  }
  }
  function store(){
   if(JSON.stringify(settings.printLayout)===JSON.stringify(prefs))return;

@@ -31,6 +31,7 @@ type DesktopBridge struct {
 	store           *Store
 	projectMu       sync.Mutex
 	maxMu           sync.Mutex
+	chatDraftMu     sync.Mutex
 	projectSession  projectSession
 	pendingProject  *pendingProject
 	pendingRequests []string
