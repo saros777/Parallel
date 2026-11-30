@@ -78,11 +78,17 @@ await positionTeacherLesson(1);
 assert.equal(await sharedTeacherCell.locator('[data-lesson]').count(),2);
 const pair=await sharedTeacherCell.locator('[data-lesson]').evaluateAll(cards=>cards.map(card=>{
  const {x,y,width,height}=card.getBoundingClientRect();
- return {id:card.dataset.lesson,x,y,width,height};
+ const chip=card.querySelector('[data-room-chip]'),room=chip.getBoundingClientRect();
+ return {id:card.dataset.lesson,x,y,width,height,font:parseFloat(getComputedStyle(card).fontSize),
+  room:{width:room.width,height:room.height,font:parseFloat(getComputedStyle(chip).fontSize)}};
 }));
 assert.deepEqual(pair.map(card=>card.id),['a','b']);
 assert(Math.abs(pair[0].y-pair[1].y)<1&&Math.abs(pair[0].height-pair[1].height)<1);
 assert(Math.abs(pair[0].x+pair[0].width-pair[1].x)<1&&pair[0].width>0&&pair[1].width>0);
+assert(pair.every(card=>card.font>=13&&card.room.width>=16&&card.room.height>=13&&card.room.font>=11));
+await sharedTeacherCell.locator('[data-room-chip]').last().click();
+assert(await p.locator('#studio-room-menu').isVisible());
+await p.locator('#studio-room-menu [data-room-cancel]').click();
 await positionTeacherLesson(2);
 assert.equal(await sharedTeacherCell.locator('[data-lesson]').count(),1);
 assert.equal(await p.locator('[data-entity="t1"][data-date="2026-09-07"][data-slot="2"] [data-lesson]').count(),1);

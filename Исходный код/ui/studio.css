@@ -93,7 +93,9 @@
 #studio-room-menu button.active:not(:disabled){outline:2px solid #245dc5;outline-offset:-2px}
 .room-free-key{color:#187044;font-weight:600}
 #studio-unfixed-teachers.active{background:#e4edff;color:#17469d;border-color:#8babdb}
-#studio-workspace.studio-teacher-focus .studio-grid{overflow:auto}
+#studio-workspace .studio-grid:has(.studio-teacher-matrix){overflow:auto}
+.studio-teacher-matrix{max-width:none}
+.studio-teacher-matrix tbody th{position:sticky;left:0;z-index:1}
 .studio-teacher-focus .studio-matrix{max-width:none;height:auto}
 .studio-teacher-focus .studio-matrix col.entity-col{width:var(--entity-width,156px)}
 .studio-teacher-focus .studio-matrix thead{position:sticky;top:0;z-index:2}
@@ -110,11 +112,8 @@
 .studio-teacher-focus .studio-stack .studio-room-chip{min-width:24px;padding:3px 5px}
 .studio-teacher-matrix .studio-stack>.studio-card.lesson{border-bottom:0}
 .studio-teacher-matrix .studio-stack>.studio-card.lesson:not(:last-child){border-right:1px solid #60758a55}
-.studio-teacher-matrix .studio-stack:has(>:nth-child(2))>.studio-card.lesson{container-type:inline-size;gap:1px;padding:0 1px!important}
-.studio-teacher-matrix .studio-stack:has(>:nth-child(2)) .studio-room-chip{min-width:0;margin-left:0;padding:0 1px;font-size:max(6px,.8em);line-height:1}
-@container (max-width:24px){
- .studio-teacher-matrix .studio-stack:has(>:nth-child(2)) .studio-room-chip{display:none}
-}
+.studio-teacher-matrix .studio-stack:has(>:nth-child(2))>.studio-card.lesson{gap:2px;padding:0 2px!important;font-size:13px!important}
+.studio-teacher-matrix .studio-stack:has(>:nth-child(2)) .studio-room-chip{min-width:16px;margin-left:0;padding:0 2px;font-size:max(11px,.8em);line-height:1.15}
 .studio-teacher-focus .studio-card.pair-start,.studio-teacher-focus .studio-card.pair-next{box-shadow:inset 0 -3px #1d5a9e}
 .studio-teacher-focus .studio-card.pair-start{border-left:3px solid #1d5a9e}
 .studio-teacher-focus .studio-card.pair-next{border-right:3px solid #1d5a9e}

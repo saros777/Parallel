@@ -4,6 +4,7 @@ let studioPeriod='base',studioAxis='classes',studioTeacherSpan='week',studioTeac
 date=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow'}).format(new Date());
 let studioBottom=90,studioSide=160,studioResizeObserver=null;
 let studioUnfixedTeachers=false,studioLastEditDate='',studioLastEditPeriod='';
+let studioTeacherSlotParts=[],studioSharedTeacherRows=new Set();
 let studioReserve=StudioReserve.normalize();
 function studioTeacherFocus(){return studioAxis==='teachers'&&studioUnfixedTeachers}
 function studioPrintDate(){
@@ -365,10 +366,18 @@ renderSchedule=function(){
  studioEntities=type==='classes'?selected():db[type].filter(e=>visible.some(l=>l[key]===e.id));
  studioSlots=Math.max(8,...visible.map(l=>l.slot));
  const index=new Map();
+ const dateColumns=new Map(studioDates.map((d,i)=>[d,i*studioSlots]));
+ studioTeacherSlotParts=studioAxis==='teachers'?Array(studioDates.length*studioSlots).fill(1):[];
+ studioSharedTeacherRows=new Set();
  for(const l of rows){
   const k=[l[key],l.date,l.slot].join('|');
   if(!index.has(k))index.set(k,[]);
-  index.get(k).push(l);
+  const parts=index.get(k).push(l);
+  if(studioAxis==='teachers'&&l.teacherId&&parts>1){
+   const column=dateColumns.get(l.date)+l.slot-1;
+   studioTeacherSlotParts[column]=Math.max(studioTeacherSlotParts[column],parts);
+   studioSharedTeacherRows.add(l.teacherId);
+  }
  }
  $('#heading-actions').innerHTML='';
  if(typeof studioCanReuseView!=='function'||!studioCanReuseView()) $('#controls').innerHTML=`<div class="studio-toolbar"><div class="segmented"><button data-period="base" class="${studioPeriod==='base'?'active':''}">Основное расписание</button><button data-period="weeks" class="${studioPeriod==='weeks'?'active':''}">По неделям</button></div>${studioPeriod==='weeks'?dateBar()+'<button id="studio-today">Сегодня</button><button id="studio-copy-day">Копировать день</button>':''}<div class="segmented">${[['classes','Классы'],['teachers','Учителя'],['rooms','Кабинеты'],['general','Общее']].map(([k,n])=>`<button data-studio-axis="${k}" class="${studioAxis===k?'active':''}">${n}</button>`).join('')}</div>${studioAxis==='teachers'?`<button id="studio-unfixed-teachers" aria-pressed="${focused}" class="${focused?'active':''}">Без строгого кабинета</button><div class="segmented"><button data-teacher-span="week" class="${studioTeacherSpan==='week'?'active':''}">Неделя</button><button data-teacher-span="day" class="${studioTeacherSpan==='day'?'active':''}">День</button></div>${studioPeriod==='base'&&studioTeacherSpan==='day'?`<select id="studio-teacher-day" aria-label="День недели">${[1,2,3,4,5].map(d=>`<option value="${d}" ${studioTeacherDay===d?'selected':''}>${days[d]}</option>`).join('')}</select>`:''}`:''}<button id="class-choice">Выбор классов</button><button id="display-settings">Вид карточки</button><span class="spacer"></span><button id="studio-calculate">${studioPeriod==='base'?'Рассчитать основу':'Пересчитать день'}</button><button id="studio-absence">Отсутствие</button><button id="studio-print">Печать</button><button id="studio-undo" title="Отменить" aria-label="Отменить" ${db.history.length?'':'disabled'}>↶</button><button id="studio-redo" title="Повторить" aria-label="Повторить" ${studioRedo.length?'':'disabled'}>↷</button></div>`;
