@@ -27,16 +27,27 @@ function Invoke-Msi([string]$Operation, [string]$LogName, [string]$Package = $ms
     }
 }
 function Test-AppShortcuts([string]$Name, [switch]$Absent) {
-    $desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
-    $programs = [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)
+    $paths = @(
+        @('DesktopDirectory','CommonDesktopDirectory') | ForEach-Object {
+            Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]$_)) "$Name.lnk"
+        }
+        @('Programs','CommonPrograms') | ForEach-Object {
+            Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]$_)) "Параллель\$Name.lnk"
+        }
+    )
+    $installed = Join-Path $install 'Parallel.exe'
+    $links = @($paths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+    if ($Absent) {
+        if ($links.Count) { throw "Unexpected shortcut: $($links -join ', ')" }
+        return
+    }
+    if ($links.Count -ne 2) { throw "Expected two shortcuts named '$Name', found $($links.Count) at $($links -join ', ')" }
     $shell = New-Object -ComObject WScript.Shell
-    $links = @((Join-Path $desktop "$Name.lnk"), (Join-Path $programs "Параллель\$Name.lnk"))
+    $expected = (Get-FileHash -LiteralPath $installed).Hash
     foreach ($link in $links) {
-        $exists = Test-Path -LiteralPath $link
-        if ($Absent) {
-            if ($exists) { throw "Unexpected shortcut: $link" }
-        } elseif (-not $exists -or $shell.CreateShortcut($link).TargetPath -ne (Join-Path $install 'Parallel.exe')) {
-            throw "Shortcut missing or points to the wrong application: $link"
+        $target = $shell.CreateShortcut($link).TargetPath
+        if (-not $target -or -not (Test-Path -LiteralPath $target -PathType Leaf) -or (Get-FileHash -LiteralPath $target).Hash -ne $expected) {
+            throw "Shortcut points to the wrong application: $link -> $target"
         }
     }
 }
@@ -250,6 +261,12 @@ try {
     $report.completedUtc = [DateTime]::UtcNow.ToString('o')
     $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $root 'dist\Parallel-5.4.27-Verification.json') -Encoding utf8NoBOM
 } catch {
+    foreach ($logName in @('parallel-previous-install.log', 'parallel-install.log')) {
+        $msiLog = Join-Path $env:RUNNER_TEMP $logName
+        if (Test-Path -LiteralPath $msiLog) {
+            Select-String -LiteralPath $msiLog -Pattern 'ShortcutCreate|DesktopFolder =|ProgramMenuFolder =' | ForEach-Object { Write-Output $_.Line }
+        }
+    }
     $message = $_.Exception.Message -replace '[\r\n]+',' '
     Write-Output "::error title=Windows installer validation failed::$message"
     throw
