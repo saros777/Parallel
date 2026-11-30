@@ -27,29 +27,25 @@ function Invoke-Msi([string]$Operation, [string]$LogName, [string]$Package = $ms
     }
 }
 function Test-AppShortcuts([string]$Name, [switch]$Absent) {
-    $paths = @(
+    $desktopLinks = @(
         @('DesktopDirectory','CommonDesktopDirectory') | ForEach-Object {
             Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]$_)) "$Name.lnk"
-        }
+        } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+    )
+    $menuLinks = @(
         @('Programs','CommonPrograms') | ForEach-Object {
             Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]$_)) "Параллель\$Name.lnk"
-        }
+        } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
     )
-    $installed = Join-Path $install 'Parallel.exe'
-    $links = @($paths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
     if ($Absent) {
+        $links = $desktopLinks + $menuLinks
         if ($links.Count) { throw "Unexpected shortcut: $($links -join ', ')" }
         return
     }
-    if ($links.Count -ne 2) { throw "Expected two shortcuts named '$Name', found $($links.Count) at $($links -join ', ')" }
-    $shell = New-Object -ComObject WScript.Shell
-    $expected = (Get-FileHash -LiteralPath $installed).Hash
-    foreach ($link in $links) {
-        $target = $shell.CreateShortcut($link).TargetPath
-        if (-not $target -or -not (Test-Path -LiteralPath $target -PathType Leaf) -or (Get-FileHash -LiteralPath $target).Hash -ne $expected) {
-            throw "Shortcut points to the wrong application: $link -> $target"
-        }
+    if ($desktopLinks.Count -ne 1 -or $menuLinks.Count -ne 1) {
+        throw "Expected one shortcut named '$Name' in each Windows shell location (desktop=$($desktopLinks.Count), Start=$($menuLinks.Count))"
     }
+    return $desktopLinks + $menuLinks
 }
 $project = Join-Path $env:RUNNER_TEMP 'Parallel-5.4.27-School.parallel'
 function Write-Fixture([string]$Marker = '') {
@@ -203,16 +199,15 @@ try {
     if ($oldMsi) {
         Scan-Path $oldMsi
         Invoke-Msi '/i' 'parallel-previous-install.log' $oldMsi
-        Test-AppShortcuts 'Параллель'
+        Test-AppShortcuts 'Параллель' | Out-Null
         Write-Fixture 'preserve-workspace-on-upgrade'
         $oldWorkspaceHash = (Get-FileHash -LiteralPath $statePath).Hash
     }
     Invoke-Msi '/i' 'parallel-install.log'
-    Test-AppShortcuts $appShortcut
+    $appLinks = Test-AppShortcuts $appShortcut
     if ($oldMsi) {
         Test-AppShortcuts 'Параллель' -Absent
         if ((Get-FileHash -LiteralPath $statePath).Hash -ne $oldWorkspaceHash) { throw 'Upgrade changed the workspace' }
-        $report.checks.msiVersionedShortcutsOnUpgrade = 'passed; both versioned shortcuts point to Parallel.exe, legacy shortcuts removed, workspace preserved'
     }
     Write-Output '::notice title=MSI installed::Installation completed'
     foreach ($name in @('Parallel.exe','MicrosoftEdgeWebview2Setup.exe')) {
@@ -225,13 +220,15 @@ try {
     Write-Output '::notice title=Schedule fixture::Full original database prepared'
     Copy-Item -LiteralPath $project -Destination (Join-Path $root 'dist\Parallel-5.4.27-School.parallel')
     Scan-Path (Join-Path $root 'dist\Parallel-5.4.27-School.parallel')
-    Run-NativeWindow
-    Run-NativeWindow -Warm
+    Run-NativeWindow -Executable $appLinks[0]
+    Run-NativeWindow -Warm -Executable $appLinks[1]
+    $report.checks.msiVersionedShortcuts = 'passed; native launches checked from Desktop and Start Menu shortcuts'
+    if ($oldMsi) { $report.checks.msiVersionedShortcutsOnUpgrade = 'passed; legacy shortcuts removed, workspace preserved' }
     Test-PortableArchive -Scan
     $report.checks.installedNativeWindowIpcClose = 'passed; verified 862-card recurring workbook baseline; no HTTP listener'
     Write-Fixture 'preserve-existing-workspace'
     Invoke-Msi '/fa' 'parallel-repair.log'
-    Test-AppShortcuts $appShortcut
+    Test-AppShortcuts $appShortcut | Out-Null
     Run-NativeWindow -Association
     $state = Get-Content -Raw $statePath | ConvertFrom-Json
     if ($state.state.meta.installerVerificationMarker -ne 'preserve-existing-workspace') { throw 'Repair/restart replaced the existing workspace' }
