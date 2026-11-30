@@ -1,12 +1,12 @@
 param([switch]$PortableOnly)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$msi = Join-Path $root 'dist\Parallel-5.4.26-x64.msi'
+$msi = Join-Path $root 'dist\Parallel-5.4.27-x64.msi'
 $install = Join-Path $env:LOCALAPPDATA 'Programs\ParallelDesktop'
 $data = Join-Path $env:LOCALAPPDATA 'ParallelSchool'
 $scanner = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
 $report = [ordered]@{
-    version = '5.4.26'; sourceCommit = (git -C $root rev-parse HEAD)
+    version = '5.4.27'; sourceCommit = (git -C $root rev-parse HEAD)
     os = [Environment]::OSVersion.VersionString
     installerFormat = 'Windows Installer MSI'; installerScripts = 'none'
     applicationSignature = 'NotSigned: no publisher code-signing certificate provided'
@@ -18,15 +18,29 @@ function Scan-Path([string]$Path) {
     & $scanner -Scan -ScanType 3 -File $Path
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Path)) { throw "Defender rejected $Path (exit $LASTEXITCODE)" }
 }
-function Invoke-Msi([string]$Operation, [string]$LogName) {
+function Invoke-Msi([string]$Operation, [string]$LogName, [string]$Package = $msi) {
     $log = Join-Path $env:RUNNER_TEMP $LogName
-    $p = Start-Process msiexec.exe -ArgumentList @($Operation, "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$log`"") -Wait -PassThru
+    $p = Start-Process msiexec.exe -ArgumentList @($Operation, "`"$Package`"", '/qn', '/norestart', '/l*v', "`"$log`"") -Wait -PassThru
     if ($p.ExitCode -notin @(0,3010)) {
         if (Test-Path $log) { Select-String -Path $log -Pattern 'Error [0-9]+|Return value 3' | ForEach-Object { Write-Output $_.Line } }
         throw "MSI $Operation failed with exit $($p.ExitCode)"
     }
 }
-$project = Join-Path $env:RUNNER_TEMP 'Parallel-5.4.26-School.parallel'
+function Test-AppShortcuts([string]$Name, [switch]$Absent) {
+    $desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
+    $programs = [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)
+    $shell = New-Object -ComObject WScript.Shell
+    $links = @((Join-Path $desktop "$Name.lnk"), (Join-Path $programs "Параллель\$Name.lnk"))
+    foreach ($link in $links) {
+        $exists = Test-Path -LiteralPath $link
+        if ($Absent) {
+            if ($exists) { throw "Unexpected shortcut: $link" }
+        } elseif (-not $exists -or $shell.CreateShortcut($link).TargetPath -ne (Join-Path $install 'Parallel.exe')) {
+            throw "Shortcut missing or points to the wrong application: $link"
+        }
+    }
+}
+$project = Join-Path $env:RUNNER_TEMP 'Parallel-5.4.27-School.parallel'
 function Write-Fixture([string]$Marker = '') {
     $rawPath = Join-Path $env:RUNNER_TEMP 'parallel-fixture-state.json'
     node (Join-Path $PSScriptRoot 'project-fixture.cjs') $rawPath
@@ -121,7 +135,7 @@ function Test-PortableArchive([switch]$Scan, [switch]$Arm64) {
         } finally { $reader.Dispose() }
         $paths += $exe
     }
-    $appZip = Join-Path $root 'dist\Parallel-5.4.26-Portable.zip'
+    $appZip = Join-Path $root 'dist\Parallel-5.4.27-Portable.zip'
     Compress-Archive -LiteralPath $paths -DestinationPath $appZip -Force
     $unpacked = Join-Path $env:RUNNER_TEMP 'parallel-without-install'
     Expand-Archive -LiteralPath $appZip -DestinationPath $unpacked
@@ -172,7 +186,23 @@ try {
     Scan-Path (Join-Path $root 'dist\MicrosoftEdgeWebview2Setup.exe')
     $report.checks.defenderInstallerAndExecutables = 'passed; files retain Internet zone mark'
     Write-Output '::notice title=Defender scans::MSI and executables passed'
+    $statePath = Join-Path $data 'workspace.json'
+    $oldMsi = $env:PARALLEL_TEST_UPGRADE_FROM
+    $appShortcut = "Параллель $($report.version)"
+    if ($oldMsi) {
+        Scan-Path $oldMsi
+        Invoke-Msi '/i' 'parallel-previous-install.log' $oldMsi
+        Test-AppShortcuts 'Параллель'
+        Write-Fixture 'preserve-workspace-on-upgrade'
+        $oldWorkspaceHash = (Get-FileHash -LiteralPath $statePath).Hash
+    }
     Invoke-Msi '/i' 'parallel-install.log'
+    Test-AppShortcuts $appShortcut
+    if ($oldMsi) {
+        Test-AppShortcuts 'Параллель' -Absent
+        if ((Get-FileHash -LiteralPath $statePath).Hash -ne $oldWorkspaceHash) { throw 'Upgrade changed the workspace' }
+        $report.checks.msiVersionedShortcutsOnUpgrade = 'passed; both versioned shortcuts point to Parallel.exe, legacy shortcuts removed, workspace preserved'
+    }
     Write-Output '::notice title=MSI installed::Installation completed'
     foreach ($name in @('Parallel.exe','MicrosoftEdgeWebview2Setup.exe')) {
         $installed = Join-Path $install $name
@@ -182,15 +212,15 @@ try {
     $report.checks.msiInstallAndInstalledPayloadScan = 'passed'
     Write-Fixture
     Write-Output '::notice title=Schedule fixture::Full original database prepared'
-    Copy-Item -LiteralPath $project -Destination (Join-Path $root 'dist\Parallel-5.4.26-School.parallel')
-    Scan-Path (Join-Path $root 'dist\Parallel-5.4.26-School.parallel')
+    Copy-Item -LiteralPath $project -Destination (Join-Path $root 'dist\Parallel-5.4.27-School.parallel')
+    Scan-Path (Join-Path $root 'dist\Parallel-5.4.27-School.parallel')
     Run-NativeWindow
     Run-NativeWindow -Warm
     Test-PortableArchive -Scan
     $report.checks.installedNativeWindowIpcClose = 'passed; verified 862-card recurring workbook baseline; no HTTP listener'
-    $statePath = Join-Path $data 'workspace.json'
     Write-Fixture 'preserve-existing-workspace'
     Invoke-Msi '/fa' 'parallel-repair.log'
+    Test-AppShortcuts $appShortcut
     Run-NativeWindow -Association
     $state = Get-Content -Raw $statePath | ConvertFrom-Json
     if ($state.state.meta.installerVerificationMarker -ne 'preserve-existing-workspace') { throw 'Repair/restart replaced the existing workspace' }
@@ -198,6 +228,7 @@ try {
     $savedHash = (Get-FileHash -LiteralPath $statePath).Hash
     $projectHash = (Get-FileHash -LiteralPath $project).Hash
     Invoke-Msi '/x' 'parallel-uninstall.log'
+    Test-AppShortcuts $appShortcut -Absent
     if (Test-Path (Join-Path $install 'Parallel.exe')) { throw 'Uninstall did not remove the application' }
     if ((Get-FileHash -LiteralPath $statePath).Hash -ne $savedHash) { throw 'Uninstall removed or changed the saved workspace' }
     if ((Get-FileHash -LiteralPath $project).Hash -ne $projectHash) { throw 'Uninstall removed or changed the schedule document' }
@@ -217,7 +248,7 @@ try {
     if ($threats.Count) { throw "Defender recorded detections: $(($threats | ForEach-Object ThreatName) -join ', ')" }
     $report.verdict = 'All specified checks passed in this environment. This does not clear the reported 5.1 detection or guarantee identical results on another device.'
     $report.completedUtc = [DateTime]::UtcNow.ToString('o')
-    $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $root 'dist\Parallel-5.4.26-Verification.json') -Encoding utf8NoBOM
+    $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $root 'dist\Parallel-5.4.27-Verification.json') -Encoding utf8NoBOM
 } catch {
     $message = $_.Exception.Message -replace '[\r\n]+',' '
     Write-Output "::error title=Windows installer validation failed::$message"

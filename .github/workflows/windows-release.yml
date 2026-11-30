@@ -147,6 +147,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if (-not $env:PARALLEL_PORTABLE_ARM_SHA256) { throw 'Portable Windows 11 Arm verification result missing' }
+          $previous = Join-Path $env:RUNNER_TEMP 'Parallel-5.4.26-x64.msi'
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/saros777/Parallel/98bfb8368ece8cdd9b761cb2a9801e584b455d00/releases/5.4.26/Parallel-5.4.26-x64.msi' -OutFile $previous
+          if ((Get-FileHash -LiteralPath $previous).Hash -ne '64430f1fbc85ce14bf0b96363beb2ca8f58c69698421fa8ae45f418015f664c7') {
+            throw 'Unexpected SHA256 for the previous verified installer'
+          }
+          $env:PARALLEL_TEST_UPGRADE_FROM = $previous
           try { ./qa/windows-install.ps1 }
           catch {
             $detail = ($_.ToString() + ' ' + $_.ScriptStackTrace) -replace '[\r\n]+',' '
@@ -168,34 +174,34 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
-          $output = Join-Path $PWD 'releases/5.4.26'
+          $output = Join-Path $PWD 'releases/5.4.27'
           New-Item -ItemType Directory -Force $output | Out-Null
-          Copy-Item 'Исходный код/dist/Parallel-5.4.26-x64.msi' $output
-          Copy-Item 'Исходный код/dist/Parallel-5.4.26-Portable.zip' $output
-          Copy-Item 'Исходный код/dist/Parallel-5.4.26-School.parallel' $output
-          Copy-Item 'Исходный код/dist/Parallel-5.4.26-Verification.json' $output
-          $extension = "$output/Parallel-5.4.26-Browser-Extension.zip"
+          Copy-Item 'Исходный код/dist/Parallel-5.4.27-x64.msi' $output
+          Copy-Item 'Исходный код/dist/Parallel-5.4.27-Portable.zip' $output
+          Copy-Item 'Исходный код/dist/Parallel-5.4.27-School.parallel' $output
+          Copy-Item 'Исходный код/dist/Parallel-5.4.27-Verification.json' $output
+          $extension = "$output/Parallel-5.4.27-Browser-Extension.zip"
           Compress-Archive -LiteralPath 'Исходный код/browser-extension' -DestinationPath $extension
-          git archive --format=zip --output="$output/Parallel-5.4.26-Source.zip" HEAD 'Исходный код' '.github' '.gitattributes' 'releases/README.md' 'releases/SECURITY_REVIEW_5.1.md'
+          git archive --format=zip --output="$output/Parallel-5.4.27-Source.zip" HEAD 'Исходный код' '.github' '.gitattributes' 'releases/README.md' 'releases/SECURITY_REVIEW_5.1.md'
           if ($LASTEXITCODE -ne 0) { throw 'Source archive creation failed' }
           $scanner = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
-          & $scanner -Scan -ScanType 3 -File "$output/Parallel-5.4.26-Source.zip"
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$output/Parallel-5.4.26-Source.zip")) { throw 'Defender rejected source archive; publication blocked' }
+          & $scanner -Scan -ScanType 3 -File "$output/Parallel-5.4.27-Source.zip"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$output/Parallel-5.4.27-Source.zip")) { throw 'Defender rejected source archive; publication blocked' }
           & $scanner -Scan -ScanType 3 -File $extension
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $extension)) { throw 'Defender rejected browser extension; publication blocked' }
           $findings = @(Get-MpThreat -ErrorAction Stop)
           if ($findings.Count) { throw 'Defender recorded a detection; publication blocked' }
-          $reportPath = "$output/Parallel-5.4.26-Verification.json"
+          $reportPath = "$output/Parallel-5.4.27-Verification.json"
           $report = Get-Content -Raw -LiteralPath $reportPath | ConvertFrom-Json -AsHashtable
           $report.checks.sourceArchiveDefenderScan = 'passed'
           $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $reportPath -Encoding utf8NoBOM
-          Get-ChildItem $output -File | Where-Object Name -ne 'Parallel-5.4.26-SHA256.txt' | Sort-Object Name | ForEach-Object {
+          Get-ChildItem $output -File | Where-Object Name -ne 'Parallel-5.4.27-SHA256.txt' | Sort-Object Name | ForEach-Object {
             "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
-          } | Set-Content -LiteralPath "$output/Parallel-5.4.26-SHA256.txt" -Encoding utf8NoBOM
+          } | Set-Content -LiteralPath "$output/Parallel-5.4.27-SHA256.txt" -Encoding utf8NoBOM
           git config user.name 'Parallel build verification'
           git config user.email 'build-verification@users.noreply.github.com'
-          git add releases/5.4.26
-          git commit -m 'Publish Windows-tested MSI and portable ZIP 5.4.26'
+          git add releases/5.4.27
+          git commit -m 'Publish Windows-tested MSI and portable ZIP 5.4.27'
           if ($LASTEXITCODE -ne 0) { throw 'Verified output commit failed' }
           git ls-remote --exit-code --heads origin refs/heads/codex/parallel-5.4-files | Out-Null
           if ($LASTEXITCODE -eq 0) {

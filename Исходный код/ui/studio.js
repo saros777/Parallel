@@ -3,7 +3,7 @@ const SM=StudioModel;
 let studioPeriod='base',studioAxis='classes',studioTeacherSpan='week',studioTeacherDay=1,studioPick=null,studioWork=null,studioRows=[],studioRoomRows=[],studioDates=[],studioEntities=[],studioSlots=8,studioFilters={bottom:{mode:'all',value:''},side:{mode:'all',value:''}},studioGhost=null,studioRedo=[];
 date=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow'}).format(new Date());
 let studioBottom=90,studioSide=160,studioResizeObserver=null;
-let studioUnfixedTeachers=false,studioLastEditDate='',studioLastEditPeriod='',studioTeacherLanes=new Map();
+let studioUnfixedTeachers=false,studioLastEditDate='',studioLastEditPeriod='';
 let studioReserve=StudioReserve.normalize();
 function studioTeacherFocus(){return studioAxis==='teachers'&&studioUnfixedTeachers}
 function studioPrintDate(){
@@ -74,10 +74,10 @@ function studioVisualParts(rows,entityId,problemIds=new Set()){
 function studioVisualCell(rows,entityId,problemIds=new Set()){
  const parts=studioVisualParts(rows,entityId,problemIds);
  const tracks=Math.max(1,...parts.map(part=>part.lanes||1));
- return {parts:tracks,html:parts.map(part=>{const position=`grid-row:${(part.start??0)+1}/span ${part.span||1}`;return part.lesson?card(part.lesson).replace('style="',`style="${position};`):`<span class="studio-lane-empty" style="${position}" aria-hidden="true"></span>`}).join('')};
+ const direction=studioAxis==='teachers'?'column':'row';
+ return {parts:tracks,html:parts.map(part=>{const position=`grid-${direction}:${(part.start??0)+1}/span ${part.span||1}`;return part.lesson?card(part.lesson).replace('style="',`style="${position};`):`<span class="studio-lane-empty" style="${position}" aria-hidden="true"></span>`}).join('')};
 }
 function studioRowFactor(entity,type){
- if(studioTeacherFocus())return Math.max(1,(studioTeacherLanes.get(entity.id)||1)*.75);
  return type==='classes'&&entity.name==='10а'?1.7:type==='classes'&&entity.name==='11'?2.25:1;
 }
 selected=function(){return db.classes.filter(c=>!selectedClasses||selectedClasses.has(c.id))};
@@ -364,12 +364,11 @@ renderSchedule=function(){
  const type=studioAxis==='general'?'classes':studioAxis,key=type==='classes'?'classId':type==='teachers'?'teacherId':'roomId';
  studioEntities=type==='classes'?selected():db[type].filter(e=>visible.some(l=>l[key]===e.id));
  studioSlots=Math.max(8,...visible.map(l=>l.slot));
- const index=new Map();studioTeacherLanes=new Map();
+ const index=new Map();
  for(const l of rows){
   const k=[l[key],l.date,l.slot].join('|');
   if(!index.has(k))index.set(k,[]);
-  const count=index.get(k).push(l);
-  if(focused&&count>(studioTeacherLanes.get(l.teacherId)||1))studioTeacherLanes.set(l.teacherId,count);
+  index.get(k).push(l);
  }
  $('#heading-actions').innerHTML='';
  if(typeof studioCanReuseView!=='function'||!studioCanReuseView()) $('#controls').innerHTML=`<div class="studio-toolbar"><div class="segmented"><button data-period="base" class="${studioPeriod==='base'?'active':''}">Основное расписание</button><button data-period="weeks" class="${studioPeriod==='weeks'?'active':''}">По неделям</button></div>${studioPeriod==='weeks'?dateBar()+'<button id="studio-today">Сегодня</button><button id="studio-copy-day">Копировать день</button>':''}<div class="segmented">${[['classes','Классы'],['teachers','Учителя'],['rooms','Кабинеты'],['general','Общее']].map(([k,n])=>`<button data-studio-axis="${k}" class="${studioAxis===k?'active':''}">${n}</button>`).join('')}</div>${studioAxis==='teachers'?`<button id="studio-unfixed-teachers" aria-pressed="${focused}" class="${focused?'active':''}">Без строгого кабинета</button><div class="segmented"><button data-teacher-span="week" class="${studioTeacherSpan==='week'?'active':''}">Неделя</button><button data-teacher-span="day" class="${studioTeacherSpan==='day'?'active':''}">День</button></div>${studioPeriod==='base'&&studioTeacherSpan==='day'?`<select id="studio-teacher-day" aria-label="День недели">${[1,2,3,4,5].map(d=>`<option value="${d}" ${studioTeacherDay===d?'selected':''}>${days[d]}</option>`).join('')}</select>`:''}`:''}<button id="class-choice">Выбор классов</button><button id="display-settings">Вид карточки</button><span class="spacer"></span><button id="studio-calculate">${studioPeriod==='base'?'Рассчитать основу':'Пересчитать день'}</button><button id="studio-absence">Отсутствие</button><button id="studio-print">Печать</button><button id="studio-undo" title="Отменить" aria-label="Отменить" ${db.history.length?'':'disabled'}>↶</button><button id="studio-redo" title="Повторить" aria-label="Повторить" ${studioRedo.length?'':'disabled'}>↷</button></div>`;
@@ -377,7 +376,7 @@ renderSchedule=function(){
  const paint={index,problemIds,problems,key,side,bottom,rows,roomRows};if(typeof studioUpdateExisting==='function'&&studioUpdateExisting(paint))return;
  const freeFooter=['teachers','rooms'].includes(studioAxis)?`<tfoot><tr><th title="Свободные кабинеты">Своб.</th>${studioDates.map(d=>Array.from({length:studioSlots},(_,i)=>{const free=studioFreeRooms(roomRows,d,i+1);return `<td title="${h(free.title)}">${h(free.text)}</td>`}).join('')).join('')}</tr></tfoot>`:'';
  const rangeLabel=studioDates.length===1?fmt(studioDates[0]):fmt(studioDates[0])+' — '+fmt(studioDates.at(-1));
- $('#view').innerHTML=`<div class="studio-meta"><span>${studioPeriod==='base'?'Основа · изменения повторяются по неделям':rangeLabel+' · исключения выбранного периода'} · ${studioEntities.length} строк</span></div><div id="studio-workspace"${focused?' class="studio-teacher-focus"':''}><div class="studio-grid"><table class="studio-matrix"><colgroup><col class="entity-col">${studioDates.map(()=>Array.from({length:studioSlots},()=>'<col>').join('')).join('')}</colgroup><thead><tr><th rowspan="2">${type==='classes'?'Класс':type==='teachers'?'Учитель':'Кабинет'}</th>${studioDates.map(d=>`<th colspan="${studioSlots}">${days[SM.day(d)]}${studioPeriod==='weeks'?` <small>${fmt(d)}</small>`:''}</th>`).join('')}</tr><tr>${studioDates.map(d=>Array.from({length:studioSlots},(_,i)=>`<th data-col-head="${d}|${i+1}">${i+1}</th>`).join('')).join('')}</tr></thead><tbody>${studioEntities.map(e=>`<tr style="--row-factor:${studioRowFactor(e,type)}"><th data-row-head="${e.id}" title="${h(e.name)}">${h(type==='teachers'?studioTeacher(e.id):type==='rooms'?PrintTools.roomNumber(e.name):e.name)}</th>${studioDates.map(d=>Array.from({length:studioSlots},(_,i)=>{const visual=studioVisualCell(index.get([e.id,d,i+1].join('|'))||[],e.id,problemIds);return `<td data-entity="${e.id}" data-date="${d}" data-slot="${i+1}" tabindex="0" aria-label="${h(e.name)} ${days[SM.day(d)]} урок ${i+1}" class="${i===0?'day-start':''}"><div class="studio-stack" style="--parts:${visual.parts}">${visual.html}</div></td>`}).join('')).join('')}</tr>`).join('')}</tbody>${freeFooter}</table></div><div id="studio-v-split" role="separator" aria-label="Ширина правой области" aria-orientation="vertical" tabindex="0"></div><aside id="studio-side" class="studio-tray" data-park="side">${studioTray('side',side)}</aside><div id="studio-h-split" role="separator" aria-label="Высота нижней области" aria-orientation="horizontal" tabindex="0"></div><section id="studio-bottom" class="studio-tray" data-park="bottom">${studioTray('bottom',bottom)}</section></div><div id="studio-hint" role="status">Клик — взять · следующий клик — разместить · Esc — отменить · правая кнопка — изменить кабинет</div>`;
+ $('#view').innerHTML=`<div class="studio-meta"><span>${studioPeriod==='base'?'Основа · изменения повторяются по неделям':rangeLabel+' · исключения выбранного периода'} · ${studioEntities.length} строк</span></div><div id="studio-workspace"${focused?' class="studio-teacher-focus"':''}><div class="studio-grid"><table class="studio-matrix${type==='teachers'?' studio-teacher-matrix':''}"><colgroup><col class="entity-col">${studioDates.map(()=>Array.from({length:studioSlots},()=>'<col>').join('')).join('')}</colgroup><thead><tr><th rowspan="2">${type==='classes'?'Класс':type==='teachers'?'Учитель':'Кабинет'}</th>${studioDates.map(d=>`<th colspan="${studioSlots}">${days[SM.day(d)]}${studioPeriod==='weeks'?` <small>${fmt(d)}</small>`:''}</th>`).join('')}</tr><tr>${studioDates.map(d=>Array.from({length:studioSlots},(_,i)=>`<th data-col-head="${d}|${i+1}">${i+1}</th>`).join('')).join('')}</tr></thead><tbody>${studioEntities.map(e=>`<tr style="--row-factor:${studioRowFactor(e,type)}"><th data-row-head="${e.id}" title="${h(e.name)}">${h(type==='teachers'?studioTeacher(e.id):type==='rooms'?PrintTools.roomNumber(e.name):e.name)}</th>${studioDates.map(d=>Array.from({length:studioSlots},(_,i)=>{const visual=studioVisualCell(index.get([e.id,d,i+1].join('|'))||[],e.id,problemIds);return `<td data-entity="${e.id}" data-date="${d}" data-slot="${i+1}" tabindex="0" aria-label="${h(e.name)} ${days[SM.day(d)]} урок ${i+1}" class="${i===0?'day-start':''}"><div class="studio-stack" style="--parts:${visual.parts}">${visual.html}</div></td>`}).join('')).join('')}</tr>`).join('')}</tbody>${freeFooter}</table></div><div id="studio-v-split" role="separator" aria-label="Ширина правой области" aria-orientation="vertical" tabindex="0"></div><aside id="studio-side" class="studio-tray" data-park="side">${studioTray('side',side)}</aside><div id="studio-h-split" role="separator" aria-label="Высота нижней области" aria-orientation="horizontal" tabindex="0"></div><section id="studio-bottom" class="studio-tray" data-park="bottom">${studioTray('bottom',bottom)}</section></div><div id="studio-hint" role="status">Клик — взять · следующий клик — разместить · Esc — отменить · правая кнопка — изменить кабинет</div>`;
  $$('[data-period]').forEach(b=>b.onclick=()=>{studioCancel();const next=b.dataset.period;if(next==='weeks'&&studioPeriod!=='weeks')date=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow'}).format(new Date());studioPeriod=next;render()});
  $$('[data-studio-axis]').forEach(b=>b.onclick=()=>{studioCancel();studioAxis=b.dataset.studioAxis;render()});
  const focusToggle=$('#studio-unfixed-teachers');
@@ -577,9 +576,11 @@ function studioFit(){
  workspace.style.setProperty('--matrix-width',studioDates.length===1?(entityWidth+columns*colWidth)+'px':'100%');workspace.style.setProperty('--column-track',colWidth+'px');
  workspace.style.setProperty('--card-width',colWidth+'px');workspace.style.setProperty('--card-height',Math.max(7,Math.min(24,rowHeight))+'px');
  workspace.style.setProperty('--card-font',Math.max(6,Math.min(12,colWidth/3.2,rowHeight*.65))+'px');
+ const horizontal=studioAxis==='teachers';
  $$('#studio-workspace .studio-card').forEach(c=>{
-  const stack=c.closest('.studio-stack'),height=stack?stack.clientHeight/(stack.children.length||1):Math.min(24,rowHeight);
-  const width=colWidth,len=[...c.textContent].length||1;
+  const stack=c.closest('.studio-stack'),parts=stack?.children.length||1;
+  const height=stack?stack.clientHeight/(horizontal?1:parts):Math.min(24,rowHeight);
+  const width=horizontal&&stack?stack.clientWidth/parts:colWidth,len=[...c.textContent].length||1;
   const size=Math.max(6,Math.min(16,height*.9,(width-2)/(len*.56)));
   if(c.style.getPropertyValue('--studio-font')!==size+'px')c.style.setProperty('--studio-font',size+'px');
  });
