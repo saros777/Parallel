@@ -95,7 +95,10 @@ async function launchYandex(dir,extension){
   if(app.exitCode!==null||app.signalCode!==null)return;
   app.stdio[3].write(JSON.stringify({id:++id,method:'Browser.close'})+'\0');
   await Promise.race([exited.catch(()=>{}),delay(3000)]);
-  if(app.exitCode===null&&app.signalCode===null)app.kill();
+  if(app.exitCode===null&&app.signalCode===null){
+   app.kill();
+   await Promise.race([exited.catch(()=>{}),delay(3000)]);
+  }
   app.stdio[3].destroy();app.stdio[4].destroy();
  }
  try {
@@ -297,6 +300,11 @@ function makeJPEG(){
  } finally {
   await closeBrowser?.();
   await new Promise(resolve=>server.close(resolve));
-  await fs.rm(profile,{recursive:true,force:true});
+  try {
+   await fs.rm(profile,{recursive:true,force:true,maxRetries:6,retryDelay:350});
+  } catch(error) {
+   if(!isYandex||!['EBUSY','EPERM'].includes(error.code))throw error;
+   console.warn('Windows still holds the temporary Yandex profile; the runner will clean it up.');
+  }
  }
 })().catch(e=>{console.error(e);process.exitCode=1});
