@@ -77,6 +77,8 @@ dialog.print-dialog{width:min(1160px,96vw);max-width:96vw}
 .pdf-capture,.jpeg-capture{position:fixed;left:-10000px;top:0;z-index:-100;background:white}
 .pdf-capture .print-compact-sheet{margin:0!important;border:0!important;padding:0!important}
 .print-dialog .dialog-footer{flex-wrap:wrap}
+.print-web-progress{flex:0 0 100%;margin:0;color:var(--accent);text-align:left}
+.print-web-chat [hidden]{display:none}
 @media(max-width:700px){.print-presets{grid-template-columns:1fr}.print-presets button{padding:8px}}
 .room-directory{max-height:42vh;overflow:auto;border:1px solid var(--line)}
 .room-directory td{padding:5px 10px}.room-directory select{min-width:145px;max-width:100%}

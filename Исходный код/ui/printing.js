@@ -1,4 +1,5 @@
 /* Offline print preview and exports use the same resolved timetable rows. */
+let printWebJob=null,refreshPrintWebJob=null;
 async function capturePrintCanvas(node,{className='pdf-capture',scale=3,copyClass=''}={}){
  const capture=document.createElement('div'),copy=node.cloneNode(true);
  capture.className=className;
@@ -23,9 +24,10 @@ showPrint=function(options){
  let prefs=PrintTools.preferences(settings.printLayout?.schema===2?settings.printLayout:PrintTools.defaults),drawTimer,allFit=false,exporting=false;
  if(initialView==='teachers'||initialView==='classes')prefs.view=initialView;
  const native=window.DESKTOP?.native?window.go?.main?.DesktopBridge:null;
- const printVersion=window.DESKTOP?.version||'5.4.28';
+ const printVersion=window.DESKTOP?.version||'5.4.29';
  const shareMax=typeof native?.SendMAXSchedule==='function';
  const shareWeb=typeof native?.OpenChatPhoto==='function'&&typeof native?.ValidateChatDestination==='function';
+ const bundledExtension=typeof native?.OpenChatExtensionFolder==='function';
  const messengers={max:'MAX',telegram:'Telegram'};
  const webAction=shareMax?6:5;
  const webPreferences=window.localStorage;
@@ -39,7 +41,14 @@ showPrint=function(options){
  <label class="field">Адрес открытого чата<input id="print-web-url" type="url" maxlength="2048" autocomplete="off" spellcheck="false"></label>
  <button type="button" id="print-web-save">Сохранить чат</button>
  </details>
- <small>Для прикрепления нужно расширение «Параллель — Фото для чата» в браузере по умолчанию. Для вставки через Ctrl+V используйте копирование фото.</small></fieldset>`:'';
+ ${bundledExtension?`<details><summary>Установить расширение для прикрепления</summary>
+ <p>Откройте папку и добавьте расширение один раз в профиль браузера по умолчанию, где открыт мессенджер.</p>
+ <button type="button" id="print-web-extension">Открыть папку расширения</button>
+ <label class="field" id="print-web-extension-path" hidden>Путь к папке<input type="text" readonly></label>
+ <p id="print-web-extension-error" role="status"></p>
+ <small>В браузере откройте <code>chrome://extensions</code>, <code>edge://extensions</code> или <code>browser://extensions</code> в Яндекс Браузере. Включите режим разработчика и, если доступна загрузка распакованных расширений, выберите папку с <code>manifest.json</code>.</small>
+ </details>`:'<small>Для прикрепления нужно расширение «Параллель — Фото для чата» в браузере по умолчанию.</small>'}
+ <small>Для вставки через Ctrl+V используйте копирование фото.</small></fieldset>`:'';
  let maxTarget=null,maxChanging=false;
  const shareControls=shareMax?`<fieldset class="print-fields print-export-max"><legend>Бот MAX</legend>
  <p id="print-max-target" role="status">Загружаю подключение…</p>
@@ -103,16 +112,34 @@ showPrint=function(options){
  ]:[]
  ]);
  const modal=$('#dialog');
+ const webProgress=document.createElement('p');
+ if(shareWeb){
+  if(!printWebJob?.pending)printWebJob=null;
+  webProgress.className='print-web-progress';webProgress.setAttribute('role','status');webProgress.hidden=true;
+  modal.querySelector('.dialog-footer').prepend(webProgress);
+  refreshPrintWebJob=updateActions;
+ }
  const stopCancel=event=>{if(exporting)event.preventDefault()};
  modal.classList.add('print-dialog');
  modal.addEventListener('cancel',stopCancel);
- modal.addEventListener('close',()=>{clearTimeout(drawTimer);modal.removeEventListener('cancel',stopCancel);modal.classList.remove('print-dialog')},{once:true});
+ modal.addEventListener('close',()=>{clearTimeout(drawTimer);if(refreshPrintWebJob===updateActions)refreshPrintWebJob=null;modal.removeEventListener('cancel',stopCancel);modal.classList.remove('print-dialog')},{once:true});
  if(native){
   const folderInput=$('#print-export-directory'),choose=$('#print-export-choose'),reset=$('#print-export-reset');
   choose.onclick=async()=>{choose.disabled=true;try{const selected=await native.ChooseExportDirectory(exportDirectory);if(selected){exportDirectory=selected;window.localStorage?.setItem('parallel.exportDirectory',selected);folderInput.value=selected;reset.disabled=false}}catch(e){message('Не удалось выбрать папку: '+(e.message||e))}finally{choose.disabled=false}};
   reset.onclick=()=>{exportDirectory='';window.localStorage?.removeItem('parallel.exportDirectory');folderInput.value='';reset.disabled=true;message('Папка экспорта сброшена. Windows предложит последнюю использованную папку.')};
  }
  if(shareWeb){
+  if(bundledExtension){
+   const open=$('#print-web-extension'),path=$('#print-web-extension-path'),error=$('#print-web-extension-error');
+   const input=path.querySelector('input');
+   input.onclick=()=>input.select();
+   open.onclick=async()=>{
+    open.disabled=true;error.textContent='';
+    try{input.value=await native.OpenChatExtensionFolder();path.hidden=false}
+    catch(e){error.textContent='Не удалось открыть папку расширения. '+(e.message||e)}
+    finally{open.disabled=false}
+   };
+  }
   const service=$('#print-web-service'),title=$('#print-web-title'),address=$('#print-web-url');
   const save=$('#print-web-save'),details=$('#print-web-settings'),status=$('#print-web-target');
   const storageKey=()=> 'parallel.webChat.'+webService;
@@ -163,13 +190,23 @@ showPrint=function(options){
   connect.onclick=()=>changeTarget(()=>native.ConfigureMAX(token.value,chat.value));
   disconnect.onclick=()=>changeTarget(async()=>{await native.ClearMAXTarget();return null});
  }
- function openWebPhoto(clipboard){
-  return exportPrint('фото для '+messengers[webService],async()=>{
-   const target=webTarget;
-   if(!target?.url)throw Error('Сначала настройте чат');
-   const {blob}=await createScheduleJPEG($('#paper-preview'),printDate,prefs.view,7680,21e6);
-   return native.OpenChatPhoto(webService,target.url,target.title,prefs.view,printDate,ParallelWire.toBase64(new Uint8Array(await blob.arrayBuffer())),clipboard);
-  });
+ async function openWebPhoto(clipboard){
+  if(exporting||printWebJob?.pending||webChanging||!webTarget?.url)return;
+  clearTimeout(drawTimer);readControls();draw();
+  if(!allFit)return;
+  const {url,title}=webTarget,service=webService,date=printDate,layout={...prefs};
+  const job={pending:true,status:'Создаю JPEG для '+messengers[service]+'…'};
+  printWebJob=job;refreshPrintWebJob?.();
+  try{
+   const {blob}=await createScheduleJPEG($('#paper-preview'),date,layout.view,7680,21e6);
+   const data=ParallelWire.toBase64(new Uint8Array(await blob.arrayBuffer()));
+   if(!modal.open||!webProgress.isConnected){job.status='Подготовка фото отменена.';return}
+   store(layout);
+   job.status=clipboard?'Копирую JPEG и открываю чат…':'Ожидаю расширение в браузере до 36 секунд. Окно печати можно закрыть.';
+   refreshPrintWebJob?.();
+   job.status=await native.OpenChatPhoto(service,url,title,layout.view,date,data,clipboard);
+  }catch(e){job.status='Фото для '+messengers[service]+' · '+(e.message||e)}
+  finally{job.pending=false;refreshPrintWebJob?.()}
  }
  async function savePDF(){
   const doc=new jspdf.jsPDF({orientation:prefs.orientation,unit:'mm',format:'a4',compress:true});
@@ -208,18 +245,21 @@ showPrint=function(options){
   finally{exporting=false;activeControls.forEach(control=>control.disabled=false);updateActions()}
  }
  function updateActions(){
+  if(shareWeb&&!webProgress.isConnected)return;
   for(const idx of [1,2,4])$('#dialog-action-'+idx).disabled=exporting||!allFit;
   $('#dialog-action-3').disabled=exporting||!classes.length;
   if(shareMax)$('#dialog-action-5').disabled=exporting||!allFit||!maxTarget||maxChanging;
   if(shareWeb){
    const attach=$('#dialog-action-'+webAction),copy=$('#dialog-action-'+(webAction+1));
    attach.textContent='Прикрепить фото в '+messengers[webService];
-   attach.disabled=copy.disabled=exporting||!allFit||!webTarget?.url||webChanging;
+   attach.disabled=copy.disabled=exporting||!allFit||!webTarget?.url||webChanging||!!printWebJob?.pending;
+   webProgress.textContent=printWebJob?.status||'';
+   webProgress.hidden=!webProgress.textContent;
   }
  }
- function store(){
-  if(JSON.stringify(settings.printLayout)===JSON.stringify(prefs))return;
-  settings.printLayout={...prefs};dirty=true;render();
+ function store(layout=prefs){
+  if(JSON.stringify(settings.printLayout)===JSON.stringify(layout))return;
+  settings.printLayout={...layout};dirty=true;render();
  }
  function readControls(){
   if($('#print-date').value&&$('#print-date').value!==printDate){printDate=$('#print-date').value;resetPreviewScroll=true}
@@ -272,5 +312,6 @@ showPrint=function(options){
  $$('#print-date,#print-view,#print-scope,#paper-orientation,#paper-margin,#paper-font,#paper-fit,[data-print-field]').forEach(x=>x.oninput=()=>{if(x.id!=='print-date')prefs.preset='custom';readControls();syncControls();clearTimeout(drawTimer);drawTimer=setTimeout(draw,80)});
  $$('[data-print-preset]').forEach(b=>b.onclick=()=>{prefs={...PrintTools.presets[b.dataset.printPreset],view:prefs.view};syncControls();draw()});
  $('#paper-reset').onclick=()=>{prefs={...PrintTools.defaults};syncControls();draw()};
- syncControls();draw();document.fonts.ready.then(()=>{if($('#paper-preview')&&!exporting)draw()});
+ const preview=$('#paper-preview');
+ syncControls();draw();document.fonts.ready.then(()=>{if(preview.isConnected&&modal.open&&!exporting)draw()});
 };

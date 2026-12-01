@@ -25,10 +25,10 @@ import (
 
 // Application assets are local; native Windows uses the system WebView2 Runtime.
 //
-//go:embed ui/* ui/fonts/* seed.json
+//go:embed ui/* ui/fonts/* seed.json browser-extension/manifest.json browser-extension/*.js browser-extension/README.md
 var bundled embed.FS
 
-const version = "5.4.28"
+const version = "5.4.29"
 const appID = "parallel-school-desktop"
 const scheduleBaselineRevision = 1
 

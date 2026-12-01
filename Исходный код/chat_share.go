@@ -12,6 +12,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -64,6 +66,40 @@ func (b *DesktopBridge) ValidateChatDestination(service, address, title string) 
 	return err
 }
 
+func (b *DesktopBridge) OpenChatExtensionFolder() (string, error) {
+	dir, err := prepareChatExtension(b.dir)
+	if err != nil {
+		return "", err
+	}
+	return dir, openFolder(dir)
+}
+
+func prepareChatExtension(appDir string) (string, error) {
+	const bundle = "browser-extension"
+	dir := filepath.Join(appDir, bundle)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	entries, err := bundled.ReadDir(bundle)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		data, err := bundled.ReadFile(bundle + "/" + entry.Name())
+		if err != nil {
+			return "", err
+		}
+		path := filepath.Join(dir, entry.Name())
+		if current, err := os.ReadFile(path); err == nil && bytes.Equal(current, data) {
+			continue
+		}
+		if err := atomicWrite(path, data); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
+}
+
 func (b *DesktopBridge) OpenChatPhoto(service, address, title, view, date, data string, clipboard bool) (string, error) {
 	draft, err := validateChatDestination(service, address, title)
 	if err != nil {
@@ -103,7 +139,7 @@ const chatHandoffPage = `<!doctype html><html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width"><title>Параллель · Фото для чата</title>
 <style>body{font:16px system-ui,sans-serif;margin:10vh auto;width:min(90%,36rem);line-height:1.55}h1{font-size:1.65rem}</style>
 <h1>Фото для чата</h1><p id="status" role="status">Ожидаю расширение «Параллель — Фото для чата».</p>
-<p>Откройте эту вкладку в профиле браузера с расширением и действующим входом в мессенджер. Для запасного способа выберите копирование фото в окне печати «Параллели».</p></html>`
+<p>Если вкладка остаётся на этой странице, проверьте расширение в профиле браузера по умолчанию. При истечении времени закройте вкладку и повторите действие или выберите копирование фото в окне печати «Параллели».</p></html>`
 
 func launchChatHandoff(draft chatDraft, open func(string) error, timeout time.Duration) (string, error) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")

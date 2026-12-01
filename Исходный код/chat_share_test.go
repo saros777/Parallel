@@ -11,10 +11,36 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestPrepareChatExtension(t *testing.T) {
+	appDir := t.TempDir()
+	dir, err := prepareChatExtension(appDir)
+	if err != nil || dir != filepath.Join(appDir, "browser-extension") {
+		t.Fatalf("prepare extension: %q, %v", dir, err)
+	}
+	manifest := filepath.Join(dir, "manifest.json")
+	if err := os.WriteFile(manifest, []byte(`{"version":"0.1.0"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if updated, err := prepareChatExtension(appDir); err != nil || updated != dir {
+		t.Fatalf("update extension: %q, %v", updated, err)
+	}
+	for _, name := range []string{"manifest.json", "handoff.js", "worker.js", "composer.js", "README.md"} {
+		want, err := bundled.ReadFile("browser-extension/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("%s is missing or differs from bundle: %v", name, err)
+		}
+	}
+}
 
 func TestChatPhotoDestination(t *testing.T) {
 	cases := []struct {
