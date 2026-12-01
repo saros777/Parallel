@@ -91,7 +91,7 @@ func TestChatPhotoSignedSendTicket(t *testing.T) {
 		}
 		return nil
 	}, 4*time.Second)
-	if err != nil || status != chatHandoffResult("send-clicked") {
+	if err != nil || status != "send-clicked" {
 		t.Fatal(status, err)
 	}
 }
@@ -185,7 +185,7 @@ func TestChatPhotoLoopbackTicket(t *testing.T) {
 		request("POST", "/result", "", "http://"+u.Host, "1", `{"status":"attached"}`, 204)
 		return nil
 	}, 2*time.Second)
-	if err != nil || status != chatHandoffResult("attached") {
+	if err != nil || status != "attached" {
 		t.Fatal(status, err)
 	}
 	res, e := client.Get(link)
@@ -196,5 +196,79 @@ func TestChatPhotoLoopbackTicket(t *testing.T) {
 	_, err = launchChatHandoff(draft, func(string) error { return errors.New("offline") }, time.Second)
 	if err == nil {
 		t.Fatal("open error ignored")
+	}
+}
+
+func TestMAXWebPhotoKeepsClipboardFallback(t *testing.T) {
+	const destination = "https://web.max.ru/#school"
+	var jpegData bytes.Buffer
+	if err := jpeg.Encode(&jpegData, image.NewRGBA(image.Rect(0, 0, 120, 90)), nil); err != nil {
+		t.Fatal(err)
+	}
+	photo := base64.StdEncoding.EncodeToString(jpegData.Bytes())
+	for _, tc := range []struct {
+		result string
+		copy   bool
+	}{
+		{"wrong-chat", true}, {"ambiguous", true}, {"not-paired", true}, {"no-key", true},
+		{"draft-only", false}, {"unconfirmed", false}, {"busy", false}, {"send-clicked", false}, {"failed", false},
+	} {
+		t.Run(tc.result, func(t *testing.T) {
+			bridge := &DesktopBridge{dir: t.TempDir()}
+			if tc.result != "no-key" {
+				if _, err := prepareChatExtension(bridge.dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var copied, opened bool
+			open := func(link string) error {
+				if link == destination {
+					if !copied || opened {
+						t.Fatal("fallback must open the configured chat once, after copying the image")
+					}
+					opened = true
+					return nil
+				}
+				if tc.result == "no-key" || !strings.Contains(link, "/parallel-photo/v2/") {
+					t.Fatalf("unexpected browser address %q", link)
+				}
+				client := &http.Client{Timeout: 2 * time.Second}
+				get, _ := http.NewRequest(http.MethodGet, link+"/job", nil)
+				get.Header.Set("X-Parallel-Photo", "1")
+				job, err := client.Do(get)
+				if err != nil {
+					return err
+				}
+				io.Copy(io.Discard, job.Body)
+				job.Body.Close()
+				if job.StatusCode != http.StatusOK {
+					t.Fatal(job.Status)
+				}
+				parsed, _ := url.Parse(link)
+				post, _ := http.NewRequest(http.MethodPost, link+"/result", strings.NewReader(`{"status":`+strconv.Quote(tc.result)+`}`))
+				post.Header.Set("Origin", "http://"+parsed.Host)
+				post.Header.Set("X-Parallel-Photo", "1")
+				response, err := client.Do(post)
+				if err != nil {
+					return err
+				}
+				response.Body.Close()
+				if response.StatusCode != http.StatusNoContent {
+					t.Fatal(response.Status)
+				}
+				return nil
+			}
+			copyImage := func(image image.Image) error {
+				if copied || image.Bounds().Dx() != 120 || image.Bounds().Dy() != 90 {
+					t.Fatal("fallback must copy the original schedule once")
+				}
+				copied = true
+				return nil
+			}
+			message, err := bridge.openChatPhoto("max", destination, "Школьный чат", "classes", "2026-11-17", photo, false, true, open, copyImage)
+			if err != nil || copied != tc.copy || opened != tc.copy || strings.Contains(message, "Ctrl+V") != tc.copy {
+				t.Fatalf("copied=%v opened=%v message=%q err=%v", copied, opened, message, err)
+			}
+		})
 	}
 }

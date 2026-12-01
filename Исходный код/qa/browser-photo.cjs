@@ -43,6 +43,7 @@ const destination={
  telegram:{url:'https://web.telegram.org/k/#-100837',title:'Расписание'},
 };
 const name='Расписание Классы 2026-11-17.jpg';
+const isYandex=process.env.PARALLEL_TEST_BROWSER==='yandex';
 
 (async()=>{
  const profile=await fs.mkdtemp(path.join(os.tmpdir(),'parallel-chat-qa-'));
@@ -71,12 +72,14 @@ const name='Расписание Классы 2026-11-17.jpg';
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  try {
-  browser=await chromium.launchPersistentContext(path.join(profile,'browser'),{channel:'chromium',executablePath:process.env.CHROMIUM_PATH||undefined,
+  browser=await chromium.launchPersistentContext(path.join(profile,'browser'),{channel:isYandex?undefined:'chromium',executablePath:process.env.CHROMIUM_PATH||undefined,
+   headless:!isYandex,
    args:['--no-sandbox','--disable-extensions-except='+ext,'--load-extension='+ext],
    ignoreDefaultArgs:['--disable-extensions','--disable-component-extensions-with-background-pages'],
    viewport:{width:1280,height:720}
   });
   const imagePage=await browser.newPage();
+  if(isYandex)assert.match(await imagePage.evaluate(()=>navigator.userAgent),/YaBrowser\//);
   const data=await imagePage.evaluate(()=>{
    const canvas=document.createElement('canvas');canvas.width=canvas.height=100;
    const paint=canvas.getContext('2d');paint.fillStyle='#397291';paint.fillRect(0,0,100,100);
@@ -137,6 +140,22 @@ const name='Расписание Классы 2026-11-17.jpg';
    assert.equal(await issue('max',{send:true}),'draft-only',mode);
    assert.deepEqual(await max.evaluate(()=>({sent:window.sent,other:window.otherSent})),{sent:0,other:0});
   }
+  await max.reload();
+  await max.evaluate(()=>{
+   document.querySelector('header').remove();
+   document.querySelector('#school').setAttribute('aria-selected','true');
+  });
+  assert.equal(await issue('max',{send:true}),'send-clicked');
+  assert.equal(await max.evaluate(()=>window.sent),1);
+  await max.reload();
+  await max.evaluate(()=>{
+   document.querySelector('header').remove();
+   const row=document.querySelector('#school');
+   row.setAttribute('aria-selected','true');
+   row.after(row.cloneNode(true));
+  });
+  assert.equal(await issue('max',{send:true}),'ambiguous');
+  assert.equal(await max.evaluate(()=>window.sent),0);
   await max.close();
   const telegramResult=await issue('telegram');
   if(telegramResult!=='attached'){
@@ -151,7 +170,7 @@ const name='Расписание Классы 2026-11-17.jpg';
   assert.deepEqual(await telegram.evaluate(()=>window.received),{name,mime:'image/jpeg',size});
   assert.equal(await telegram.evaluate(()=>window.sent),0);
   assert.equal(await issue('telegram',{url:'https://t.me/School'}),'failed');
-  console.log('Chromium extension: MAX signed single-click send, unsigned requests blocked, draft fallback, exact chat matching and Telegram photo paste');
+  console.log((isYandex?'Yandex Browser':'Chromium')+': MAX signed single-click send, selected chat matching, ambiguity checks and Telegram photo paste');
  } finally {
   await browser?.close();
   await new Promise(resolve=>server.close(resolve));

@@ -2,14 +2,14 @@
   if (globalThis.parallelPhotoReceiver) return;
   globalThis.parallelPhotoReceiver = true;
   const origins = { max: 'https://web.max.ru', telegram: 'https://web.telegram.org' };
-  const normal = text => String(text || '').replace(/\s+/g, ' ').trim().normalize('NFC');
+  const normal = text => String(text || '').replace(/[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/g, ' ').trim().normalize('NFC');
   const editors = [
     '#editable-message-text', '.input-message-input[contenteditable="true"]',
     '[contenteditable="true"][role="textbox"]', '[contenteditable="true"][data-placeholder]',
     'textarea[placeholder]', '[contenteditable="true"]'
   ].join(',');
   const headers = [
-    'header', '[role="banner"]', '[data-testid*="header"]', '[class*="chat-info"]', '[class*="chatInfo"]',
+    'header', '[role="banner"]', '[data-testid*="header" i]', '[id*="chatheader" i]', '[class*="chat-info"]', '[class*="chatInfo"]',
     '[class*="header"]', '[class*="Header"]', '[class*="topbar"]', '[class*="Topbar"]'
   ].join(',');
   const dialogs = '[role="dialog"],dialog[open],[aria-modal="true"],.Modal.open,.popup.active,.popup-new-media';
@@ -18,35 +18,44 @@
     const style = getComputedStyle(element);
     return box.width > 0 && box.height > 0 && style.display !== 'none' && style.visibility === 'visible';
   }
-  function matchesTitle(editor, title) {
+  function chatHeaders(editor) {
     const entry = editor.getBoundingClientRect();
     const center = entry.left + entry.width / 2;
-    return [...document.querySelectorAll(headers)].some(header => {
+    return [...document.querySelectorAll(headers)].filter(header => {
       const box = header.getBoundingClientRect();
-      if (!visible(header) || header.closest(dialogs) ||
-          center < box.left || center > box.right || box.bottom > entry.top + 2 ||
-          box.height > Math.max(125, innerHeight / 4)) return false;
-      if ([header.innerText,header.title,header.getAttribute('aria-label')].some(text => normal(text) === title)) return true;
-      if ([...header.querySelectorAll('.title,.user-title,.peer-title,[class*="chatTitle"],[role="heading"],h1,h2')].some(
-        item => visible(item) && [item.innerText,item.title,item.getAttribute('aria-label')].some(text => normal(text) === title)
-      )) return true;
-      const nodes = document.createTreeWalker(header, NodeFilter.SHOW_TEXT);
-      for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
-        if (normal(node.nodeValue) === title && visible(node.parentElement)) return true;
-      }
-      return false;
+      return visible(header) && !header.closest(dialogs) &&
+        center >= box.left && center <= box.right && box.bottom <= entry.top + 2 &&
+        box.height <= Math.max(125, innerHeight / 4);
     });
+  }
+  function matchesTitle(header, title) {
+    if ([header.innerText,header.title,header.getAttribute('aria-label')].some(text => normal(text) === title)) return true;
+    if ([...header.querySelectorAll('.title,.user-title,.peer-title,[class*="chatTitle"],[role="heading"],h1,h2')].some(
+      item => visible(item) && [item.innerText,item.title,item.getAttribute('aria-label')].some(text => normal(text) === title)
+    )) return true;
+    const nodes = document.createTreeWalker(header, NodeFilter.SHOW_TEXT);
+    for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+      if (normal(node.nodeValue) === title && visible(node.parentElement)) return true;
+    }
+    return false;
   }
   function chatEditor(service, title) {
     if (location.origin !== origins[service]) return null;
+    const expected = normal(title);
     const candidates = [...document.querySelectorAll(editors)].filter(editor => {
       if (!visible(editor) || editor.closest(dialogs) || editor.readOnly || editor.disabled ||
           !editor.isContentEditable && editor.tagName !== 'TEXTAREA') return false;
       const box = editor.getBoundingClientRect();
-      return box.top > innerHeight * .45 && matchesTitle(editor, normal(title));
+      return box.top > innerHeight * .45;
     });
     const outer = candidates.filter(editor => !candidates.some(other => other !== editor && other.contains(editor)));
-    return outer.length === 1 ? outer[0] : null;
+    const byHeader = outer.filter(editor => chatHeaders(editor).some(header => matchesTitle(header, expected)));
+    if (byHeader.length === 1) return byHeader[0];
+    // Some MAX layouts lack a distinguishable header. The selected list row must be unique.
+    if (!byHeader.length && service === 'max' && outer.length === 1 &&
+        !chatHeaders(outer[0]).some(header => header.matches('header,[role="banner"],[data-testid*="chat-header" i],[id*="chatheader" i]') && normal(header.innerText)) &&
+        selectedChat(expected, outer[0])) return outer[0];
+    return null;
   }
   function locate(service, title) {
     const editor = chatEditor(service, title);
@@ -55,23 +64,47 @@
         normal(editor.value ?? editor.innerText) || editor.querySelector('img')) return { state: 'busy' };
     return { state: 'ready', editor };
   }
-  function listedChats(title) {
-    if (location.origin !== origins.max || [...document.querySelectorAll(dialogs)].some(visible)) return [];
-    const chatLists = '[role="listbox"],[class*="chat-list"],[class*="chatList"],[class*="ChatList"]';
-    const sidebars = 'aside,nav,[role="navigation"],[class*="sidebar"],[class*="Sidebar"]';
-    const chatItems = '[role="option"],[data-chat-id],[data-peer-id],[class*="chat-item"],[class*="chatItem"],[class*="ChatItem"]';
-    const itemSelectors = 'a,button,[role="button"],[role="link"],'+chatItems;
-    const expected = normal(title);
-    const candidates = [...document.querySelectorAll(itemSelectors)].filter(item => {
-      const list = item.closest(chatLists) || (item.matches(chatItems) && item.closest(sidebars));
+  const chatLists = '[role="listbox"],[class*="chat-list" i],[class*="chatlist" i]';
+  const sidebars = 'aside,nav,[role="navigation"],[class*="sidebar" i]';
+  const chatItems = '[role="option"],[data-chat-id],[data-peer-id],[class*="chat-item" i],[class*="chatitem" i]';
+  const itemSelectors = 'a,button,[role="button"],[role="link"],'+chatItems;
+  function listFor(item) {
+    return item.parentElement?.closest(chatLists) || (item.matches(chatItems) && item.closest(sidebars));
+  }
+  function chatListItems() {
+    if (location.origin !== origins.max) return [];
+    return [...document.querySelectorAll(itemSelectors)].filter(item => {
+      const list = listFor(item);
       if (!list || !visible(item) || item.matches('[type="submit"],[aria-haspopup]')) return false;
       const area = list.getBoundingClientRect();
       if (area.left > innerWidth * .15 || area.right > innerWidth * .56) return false;
       if (item.tagName === 'A' && new URL(item.href, location.href).origin !== origins.max) return false;
-      const text = item.innerText || '';
-      return [item.title, item.getAttribute('aria-label'), ...text.split('\n'), text].some(value => normal(value) === expected);
+      return true;
     });
-    return candidates.filter(item => !candidates.some(other => other !== item && other.contains(item)));
+  }
+  function topLevel(items) {
+    return items.filter(item => !items.some(other => other !== item && other.contains(item)));
+  }
+  function hasTitle(item, title) {
+    const nodes = [item, ...item.querySelectorAll('[title],[aria-label],[class*="title" i],[class*="name" i]')];
+    return nodes.some(node => visible(node) && [node.title, node.getAttribute('aria-label'), ...(node.innerText || '').split('\n')]
+      .some(value => normal(value) === title));
+  }
+  function listedChats(title) {
+    const expected = normal(title);
+    return topLevel(chatListItems().filter(item => hasTitle(item, expected)));
+  }
+  function selectedChat(title, editor) {
+    const items = chatListItems();
+    const selected = topLevel(items.filter(item => item.matches(
+      '[aria-selected="true"],[aria-current="true"],[aria-current="page"],[data-selected="true"],[data-state="selected"]'
+    ) || [...item.classList].some(name => /^(?:(?:chat[-_]?list[-_]?)?item[-_]+)?(?:selected|active|isSelected|isActive)(?:[-_]|$)/i.test(name))));
+    if (selected.length !== 1) return false;
+    const [row] = selected;
+    const rowList = listFor(row).getBoundingClientRect();
+    if (rowList.right > editor.getBoundingClientRect().left) return false;
+    const matching = topLevel(items.filter(item => hasTitle(item, title)));
+    return matching.length === 1 && (matching[0].contains(row) || row.contains(matching[0]));
   }
   function photoInput(editor) {
     let container = editor.parentElement;
@@ -193,7 +226,8 @@
     }
     if (message?.action === 'listed-chat' || message?.action === 'open-listed-chat') {
       const items = listedChats(message.title);
-      if (items.length === 1 && message.action === 'open-listed-chat' && document.hasFocus()) items[0].click();
+      if (items.length === 1 && message.action === 'open-listed-chat' && document.hasFocus() &&
+          ![...document.querySelectorAll(dialogs)].some(visible)) items[0].click();
       respond(items.length);
       return false;
     }

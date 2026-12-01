@@ -19,12 +19,19 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
 )
 
 const chatImageLimit = 12 << 20
+
+const (
+	chatTicketReady uint32 = iota
+	chatTicketClaimed
+	chatTicketExpired
+)
 
 type chatDraft struct {
 	Service    string `json:"service"`
@@ -140,14 +147,14 @@ func readChatPairingKey(path string) ([32]byte, error) {
 }
 
 func (b *DesktopBridge) OpenChatPhoto(service, address, title, view, date, data string, clipboard bool) (string, error) {
-	return b.openChatPhoto(service, address, title, view, date, data, clipboard, false)
+	return b.openChatPhoto(service, address, title, view, date, data, clipboard, false, openBrowser, putScheduleClipboard)
 }
 
 func (b *DesktopBridge) SendMAXWebPhoto(address, title, view, date, data string) (string, error) {
-	return b.openChatPhoto("max", address, title, view, date, data, false, true)
+	return b.openChatPhoto("max", address, title, view, date, data, false, true, openBrowser, putScheduleClipboard)
 }
 
-func (b *DesktopBridge) openChatPhoto(service, address, title, view, date, data string, clipboard, send bool) (string, error) {
+func (b *DesktopBridge) openChatPhoto(service, address, title, view, date, data string, clipboard, send bool, open func(string) error, copyImage func(image.Image) error) (string, error) {
 	draft, err := validateChatDestination(service, address, title)
 	if err != nil {
 		return "", err
@@ -160,33 +167,48 @@ func (b *DesktopBridge) openChatPhoto(service, address, title, view, date, data 
 	if err != nil {
 		return "", err
 	}
-	if clipboard {
-		photo, err := jpeg.Decode(bytes.NewReader(raw))
-		if err != nil {
-			return "", errors.New("не удалось декодировать JPEG")
-		}
-		if err = putScheduleClipboard(photo); err != nil {
-			return "", err
-		}
-		if err = openBrowser(draft.URL); err != nil {
-			return "", errors.New("фото в буфере. Откройте чат в браузере вручную")
-		}
-		return "Фото в буфере. Откройте нужный диалог, нажмите Ctrl+V и проверьте превью.", nil
-	}
 	if !b.chatDraftMu.TryLock() {
 		return "", errors.New("дождитесь завершения предыдущей операции с фото")
 	}
 	defer b.chatDraftMu.Unlock()
+	if clipboard {
+		return copyChatPhoto(raw, draft.URL, open, copyImage)
+	}
 	draft.Name = "Расписание " + viewLabel + " " + date + ".jpg"
 	draft.Data = data
 	draft.Send = send
 	if send {
 		draft.signingKey, err = readChatPairingKey(filepath.Join(b.dir, "browser-extension", "pairing.json"))
 		if err != nil {
-			return "", errors.New("откройте папку расширения из «Параллели» и загрузите её в браузере")
+			return copyChatPhoto(raw, draft.URL, open, copyImage)
 		}
 	}
-	return launchChatHandoff(draft, openBrowser, 36*time.Second)
+	status, err := launchChatHandoff(draft, open, 36*time.Second)
+	if err != nil {
+		return "", err
+	}
+	if send {
+		// These results are only returned before the extension attaches the photo.
+		switch status {
+		case "wrong-chat", "ambiguous", "not-paired", "unclaimed":
+			return copyChatPhoto(raw, draft.URL, open, copyImage)
+		}
+	}
+	return chatHandoffResult(status), nil
+}
+
+func copyChatPhoto(raw []byte, address string, open func(string) error, copyImage func(image.Image) error) (string, error) {
+	photo, err := jpeg.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return "", errors.New("не удалось декодировать JPEG")
+	}
+	if err = copyImage(photo); err != nil {
+		return "", err
+	}
+	if err = open(address); err != nil {
+		return "", errors.New("фото в буфере. Откройте чат в браузере вручную")
+	}
+	return "Фото в буфере. В нужном диалоге нажмите Ctrl+V, проверьте фото и отправьте.", nil
 }
 
 const chatHandoffPage = `<!doctype html><html lang="ru"><meta charset="utf-8">
@@ -222,8 +244,9 @@ func launchChatHandoff(draft chatDraft, open func(string) error, timeout time.Du
 		draft.Signature = hex.EncodeToString(mac.Sum(nil))
 	}
 	results := make(chan string, 1)
+	var ticket atomic.Uint32
 	server := &http.Server{
-		Handler:           chatHandoffHandler(host, path, draft, results),
+		Handler:           chatHandoffHandler(host, path, draft, results, &ticket),
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 20 * time.Second,
 		MaxHeaderBytes: 8 << 10,
 	}
@@ -236,18 +259,21 @@ func launchChatHandoff(draft chatDraft, open func(string) error, timeout time.Du
 	defer timer.Stop()
 	select {
 	case result := <-results:
-		return chatHandoffResult(result), nil
+		return result, nil
 	case <-timer.C:
 		if draft.Send {
+			if ticket.CompareAndSwap(chatTicketReady, chatTicketExpired) {
+				return "unclaimed", nil
+			}
 			return "", errors.New("нет ответа об отправке. Проверьте чат перед повтором и обновите расширение из папки, открытой в «Параллели»")
 		}
 		return "", errors.New("браузер не подтвердил вложение. Проверьте расширение в браузере по умолчанию и открытый чат")
 	}
 }
 
-func chatHandoffHandler(host, path string, draft chatDraft, results chan<- string) http.Handler {
+func chatHandoffHandler(host, path string, draft chatDraft, results chan<- string, ticket *atomic.Uint32) http.Handler {
 	var mu sync.Mutex
-	var claimed, completed bool
+	var completed bool
 	origin := "http://" + host
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -272,11 +298,10 @@ func chatHandoffHandler(host, path string, draft chatDraft, results chan<- strin
 		mu.Lock()
 		defer mu.Unlock()
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == path+"/job" && !claimed:
-			claimed = true
+		case r.Method == http.MethodGet && r.URL.Path == path+"/job" && ticket.CompareAndSwap(chatTicketReady, chatTicketClaimed):
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(draft)
-		case r.Method == http.MethodPost && r.URL.Path == path+"/result" && claimed && !completed:
+		case r.Method == http.MethodPost && r.URL.Path == path+"/result" && ticket.Load() == chatTicketClaimed && !completed:
 			if r.Header.Get("Origin") != origin {
 				http.NotFound(w, r)
 				return
