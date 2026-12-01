@@ -5,6 +5,9 @@ const fs=require('node:fs/promises');
 const http=require('node:http');
 const os=require('node:os');
 const path=require('node:path');
+const {once}=require('node:events');
+const {spawn}=require('node:child_process');
+const {setTimeout:delay}=require('node:timers/promises');
 const {createHmac,randomBytes}=require('node:crypto');
 
 const markup=(type,title)=>`<!doctype html><meta charset="utf-8">
@@ -45,6 +48,42 @@ const destination={
 const name='Расписание Классы 2026-11-17.jpg';
 const isYandex=process.env.PARALLEL_TEST_BROWSER==='yandex';
 
+async function installYandexExtension(dir,extension){
+ const app=spawn(process.env.CHROMIUM_PATH,[
+  '--no-first-run','--no-default-browser-check','--remote-debugging-pipe',
+  '--enable-unsafe-extension-debugging','--user-data-dir='+dir,'about:blank',
+ ],{stdio:['ignore','ignore','ignore','pipe','pipe']});
+ const exited=once(app,'exit');
+ try {
+  const installed=await new Promise((resolve,reject)=>{
+   const timer=setTimeout(()=>reject(Error('Yandex Browser did not respond to extension installation')),12000);
+   const done=(fn,value)=>{clearTimeout(timer);fn(value)};
+   exited.then(([code])=>done(reject,Error('Yandex Browser closed during extension installation: '+code)),error=>done(reject,error));
+   let partial='';
+   app.stdio[4].setEncoding('utf8').on('data',chunk=>{
+    partial+=chunk;
+    const messages=partial.split('\0');
+    partial=messages.pop();
+    for(const line of messages){
+     if(!line)continue;
+     const message=JSON.parse(line);
+     if(message.id!==1)continue;
+     if(message.error)done(reject,Error(message.error.message));
+     else done(resolve,message.result?.id);
+    }
+   });
+   app.stdio[3].on('error',error=>done(reject,error));
+   app.stdio[3].write(JSON.stringify({id:1,method:'Extensions.loadUnpacked',params:{path:extension}})+'\0');
+  });
+  assert.match(installed,/^[a-p]{32}$/);
+  console.log('Loaded unpacked extension in the isolated Yandex profile');
+  app.stdio[3].write(JSON.stringify({id:2,method:'Browser.close'})+'\0');
+  await Promise.race([exited,delay(8000,undefined,{ref:false})]);
+ } finally {
+  if(app.exitCode===null&&app.signalCode===null){app.kill();await exited.catch(()=>{})}
+ }
+}
+
 (async()=>{
  const profile=await fs.mkdtemp(path.join(os.tmpdir(),'parallel-chat-qa-'));
  const ext=path.join(profile,'extension');
@@ -72,9 +111,11 @@ const isYandex=process.env.PARALLEL_TEST_BROWSER==='yandex';
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  try {
-  browser=await chromium.launchPersistentContext(path.join(profile,'browser'),{channel:isYandex?undefined:'chromium',executablePath:process.env.CHROMIUM_PATH||undefined,
+  const browserProfile=path.join(profile,'browser');
+  if(isYandex)await installYandexExtension(browserProfile,ext);
+  browser=await chromium.launchPersistentContext(browserProfile,{channel:isYandex?undefined:'chromium',executablePath:process.env.CHROMIUM_PATH||undefined,
    headless:!isYandex,
-   args:['--no-sandbox','--disable-extensions-except='+ext,'--load-extension='+ext],
+   args:isYandex?['--no-default-browser-check']:['--no-sandbox','--disable-extensions-except='+ext,'--load-extension='+ext],
    ignoreDefaultArgs:['--disable-extensions','--disable-component-extensions-with-background-pages'],
    viewport:{width:1280,height:720}
   });
