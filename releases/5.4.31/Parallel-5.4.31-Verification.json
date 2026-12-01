@@ -1,0 +1,113 @@
+{
+  "version": "5.4.31",
+  "sourceCommit": "5e91cac1361dbcd4894e070b23583227c6981937",
+  "os": "Microsoft Windows NT 10.0.26100.0",
+  "installerFormat": "Windows Installer MSI",
+  "installerScripts": "none",
+  "applicationSignature": "NotSigned: no publisher code-signing certificate provided",
+  "sampleSubmission": "disabled; antivirus remains active",
+  "originalDetection": "5.1: Trojan:Win32/Wacatac.B!ml; cause unconfirmed; installer withdrawn",
+  "checks": {
+    "defenderInstallerAndExecutables": "passed; files retain Internet zone mark",
+    "msiInstallAndInstalledPayloadScan": "passed",
+    "secondInstanceDocumentRequest": "passed; second process exited, first window activated the queued document",
+    "firstInstalledLaunch": {
+      "observedReadyMs": 10193,
+      "stateReadMs": 10,
+      "elapsedMs": 9223,
+      "frontend": {
+        "bootMs": 1034.2000000000116,
+        "domReadyMs": 1516.0999999999767,
+        "fetchMs": 355.5,
+        "jsonMs": 7.300000000046566,
+        "normalizeMs": 2,
+        "renderMs": 116.89999999996508,
+        "renderSignal": "animation-frame",
+        "signalMs": 2166.399999999965,
+        "visibility": "visible"
+      },
+      "stateIPCBytes": 154300,
+      "stateJSONBytes": 1367009,
+      "statePackMs": 6
+    },
+    "regularLaunch": {
+      "observedReadyMs": 1544,
+      "stateReadMs": 193,
+      "elapsedMs": 1407,
+      "frontend": {
+        "bootMs": 223.60000000003492,
+        "domReadyMs": 575.7000000000116,
+        "fetchMs": 229.79999999998836,
+        "jsonMs": 4.899999999965075,
+        "normalizeMs": 1,
+        "renderMs": 116.40000000002328,
+        "renderSignal": "animation-frame",
+        "signalMs": 953.7000000000116,
+        "visibility": "visible"
+      },
+      "stateIPCBytes": 154300,
+      "stateJSONBytes": 1367009,
+      "statePackMs": 4
+    },
+    "msiVersionedShortcuts": "passed; native launches checked from Desktop and Start Menu shortcuts",
+    "msiVersionedShortcutsOnUpgrade": "passed; legacy shortcuts removed, workspace preserved",
+    "applicationZipDefenderScan": "passed; portable archive and extracted executables",
+    "withoutInstallationLaunch": {
+      "observedReadyMs": 1532,
+      "stateReadMs": 194,
+      "elapsedMs": 1408,
+      "frontend": {
+        "bootMs": 200.20000000001164,
+        "domReadyMs": 551.2000000000116,
+        "fetchMs": 231,
+        "jsonMs": 4.600000000034925,
+        "normalizeMs": 1.099999999976717,
+        "renderMs": 114.29999999998836,
+        "renderSignal": "animation-frame",
+        "signalMs": 916.1000000000349,
+        "visibility": "visible"
+      },
+      "stateIPCBytes": 154300,
+      "stateJSONBytes": 1367009,
+      "statePackMs": 4
+    },
+    "installedNativeWindowIpcClose": "passed; verified 862-card recurring workbook baseline; no HTTP listener",
+    "afterRepairViaFileAssociation": {
+      "observedReadyMs": 1579,
+      "stateReadMs": 229,
+      "elapsedMs": 1386,
+      "frontend": {
+        "bootMs": 174.40000000002328,
+        "domReadyMs": 538.7999999999884,
+        "fetchMs": 265,
+        "jsonMs": 4.699999999953434,
+        "normalizeMs": 0.9000000000232831,
+        "renderMs": 93.79999999998836,
+        "renderSignal": "animation-frame",
+        "signalMs": 921,
+        "visibility": "visible"
+      },
+      "stateIPCBytes": 154404,
+      "stateJSONBytes": 1367069,
+      "statePackMs": 3
+    },
+    "msiRepairAndExistingWorkspace": "passed",
+    "msiUninstallPreservesWorkspace": "passed",
+    "portableWindows11Arm64": "passed; same native ARM64 executable launched, rendered and closed under Windows 11 Arm",
+    "sourceArchiveDefenderScan": "passed"
+  },
+  "defender": {
+    "engine": "1.1.26100.4",
+    "platform": "4.18.26100.4",
+    "realTimeProtectionEnabled": false,
+    "signatures": "1.463.558.0",
+    "signaturesUpdated": "2026-12-01T10:27:48Z"
+  },
+  "startupBudgetsMs": {
+    "regularLaunch": 5000,
+    "fileAssociation": 8000,
+    "firstWebViewProfile": 20000
+  },
+  "verdict": "All specified checks passed in this environment. This does not clear the reported 5.1 detection or guarantee identical results on another device.",
+  "completedUtc": "2026-12-01T22:09:34.8734161Z"
+}
