@@ -50,51 +50,95 @@ const isYandex=process.env.PARALLEL_TEST_BROWSER==='yandex';
 
 async function launchYandex(dir,extension){
  const app=spawn(process.env.CHROMIUM_PATH,[
-  '--no-first-run','--no-default-browser-check','--remote-debugging-pipe','--remote-debugging-port=0',
+  '--no-first-run','--no-default-browser-check','--remote-debugging-pipe',
   '--enable-unsafe-extension-debugging','--user-data-dir='+dir,'about:blank',
  ],{stdio:['ignore','ignore','ignore','pipe','pipe']});
  const exited=once(app,'exit');
+ const pending=new Map();
+ const fixtures=new Map();
+ let id=0,partial='';
+ const disconnected=error=>{
+  for(const call of pending.values())call.finish(error);
+ };
+ exited.then(([code])=>disconnected(Error('Yandex Browser exited: '+code)),disconnected);
+ app.stdio[3].on('error',disconnected);
+ function send(method,params,sessionId){
+  return new Promise((resolve,reject)=>{
+   const requestId=++id;
+   const finish=(error,result)=>{
+    clearTimeout(timer);pending.delete(requestId);
+    if(error)reject(error);else resolve(result);
+   };
+   const timer=setTimeout(()=>finish(Error('Yandex DevTools timed out: '+method)),10000);
+   pending.set(requestId,{finish});
+   app.stdio[3].write(JSON.stringify({id:requestId,method,params,sessionId})+'\0');
+  });
+ }
+ app.stdio[4].setEncoding('utf8').on('data',chunk=>{
+  partial+=chunk;
+  const lines=partial.split('\0');
+  partial=lines.pop();
+  for(const line of lines){
+   if(!line)continue;
+   const message=JSON.parse(line);
+   if(message.id){
+    pending.get(message.id)?.finish(message.error?Error(message.error.message):null,message.result);
+   }else if(message.method==='Fetch.requestPaused'){
+    const body=fixtures.get(message.sessionId);
+    send('Fetch.fulfillRequest',{
+     requestId:message.params.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'text/html; charset=utf-8'}],body
+    },message.sessionId).catch(disconnected);
+   }
+  }
+ });
  async function close(){
   if(app.exitCode!==null||app.signalCode!==null)return;
-  app.stdio[3].write(JSON.stringify({id:2,method:'Browser.close'})+'\0');
-  await Promise.race([exited,delay(8000,undefined,{ref:false})]);
-  if(app.exitCode===null&&app.signalCode===null){app.kill();await exited.catch(()=>{})}
+  app.stdio[3].write(JSON.stringify({id:++id,method:'Browser.close'})+'\0');
+  await Promise.race([exited.catch(()=>{}),delay(3000)]);
+  if(app.exitCode===null&&app.signalCode===null)app.kill();
+  app.stdio[3].destroy();app.stdio[4].destroy();
  }
  try {
-  const installed=await new Promise((resolve,reject)=>{
-   const timer=setTimeout(()=>reject(Error('Yandex Browser did not respond to extension installation')),12000);
-   const done=(fn,value)=>{clearTimeout(timer);fn(value)};
-   exited.then(([code])=>done(reject,Error('Yandex Browser closed during extension installation: '+code)),error=>done(reject,error));
-   let partial='';
-   app.stdio[4].setEncoding('utf8').on('data',chunk=>{
-    partial+=chunk;
-    const messages=partial.split('\0');
-    partial=messages.pop();
-    for(const line of messages){
-     if(!line)continue;
-     const message=JSON.parse(line);
-     if(message.id!==1)continue;
-     if(message.error)done(reject,Error(message.error.message));
-     else done(resolve,message.result?.id);
-    }
-   });
-   app.stdio[3].on('error',error=>done(reject,error));
-   app.stdio[3].write(JSON.stringify({id:1,method:'Extensions.loadUnpacked',params:{path:extension}})+'\0');
-  });
-  assert.match(installed,/^[a-p]{32}$/);
+  const version=await send('Browser.getVersion');
+  assert.match(version.userAgent,/YaBrowser\//);
+  const installed=await send('Extensions.loadUnpacked',{path:extension});
+  assert.match(installed.id,/^[a-p]{32}$/);
   console.log('Loaded unpacked extension in the isolated Yandex profile');
-  let port='';
-  for(let retry=0;!port&&retry<20;retry++){
-   port=(await fs.readFile(path.join(dir,'DevToolsActivePort'),'utf8').catch(()=>'' )).split(/\s+/)[0];
-   if(!port)await delay(200);
-  }
-  assert.match(port,/^\d+$/);
-  const connection=await chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:10000});
-  return {context:connection.contexts()[0],close};
+  return {
+   close,
+   async page(url,html){
+    const {targetId}=await send('Target.createTarget',{url:'about:blank'});
+    const {sessionId}=await send('Target.attachToTarget',{targetId,flatten:true});
+    if(html){
+     fixtures.set(sessionId,Buffer.from(html).toString('base64'));
+     await send('Fetch.enable',{patterns:[{urlPattern:'https://web.max.ru/*'}]},sessionId);
+     await send('Emulation.setDeviceMetricsOverride',{width:1280,height:720,deviceScaleFactor:1,mobile:false},sessionId);
+    }
+    const nav=await send('Page.navigate',{url},sessionId);
+    assert.equal(nav.errorText,undefined);
+    return {
+     async evaluate(expression){
+      const result=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},sessionId);
+      if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);
+      return result.result.value;
+     },
+     async close(){
+      fixtures.delete(sessionId);
+      await send('Target.closeTarget',{targetId});
+     }
+    };
+   }
+  };
  } catch(error) {
   await close();
   throw error;
  }
+}
+
+function makeJPEG(){
+ const canvas=document.createElement('canvas');canvas.width=100;canvas.height=100;
+ const paint=canvas.getContext('2d');paint.fillStyle='#397291';paint.fillRect(0,0,100,100);
+ return canvas.toDataURL('image/jpeg').split(',')[1];
 }
 
 (async()=>{
@@ -125,10 +169,19 @@ async function launchYandex(dir,extension){
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  try {
   const browserProfile=path.join(profile,'browser');
+  let data,readyYandex,openHandoff;
   if(isYandex){
    const session=await launchYandex(browserProfile,ext);
-   browser=session.context;
    closeBrowser=session.close;
+   readyYandex=await session.page(destination.max.url,markup('max','Чат школы'));
+   for(let attempt=0;attempt<30&&!await readyYandex.evaluate("!!document.querySelector('#school')");attempt++)await delay(100);
+   assert.equal(await readyYandex.evaluate('location.href'),destination.max.url);
+   assert.equal(await readyYandex.evaluate("!!document.querySelector('#school')"),true);
+   data=await readyYandex.evaluate('('+makeJPEG.toString()+')()');
+   openHandoff=async url=>{
+    const page=await session.page(url);
+    return {close:()=>page.close(),status:()=>page.evaluate("document.querySelector('#status')?.textContent||''")};
+   };
   }else{
    browser=await chromium.launchPersistentContext(browserProfile,{channel:'chromium',executablePath:process.env.CHROMIUM_PATH||undefined,
     args:['--no-sandbox','--disable-extensions-except='+ext,'--load-extension='+ext],
@@ -136,18 +189,17 @@ async function launchYandex(dir,extension){
     viewport:{width:1280,height:720}
    });
    closeBrowser=()=>browser.close();
+   const imagePage=await browser.newPage();
+   data=await imagePage.evaluate(makeJPEG);
+   await imagePage.close();
+   await browser.route('https://web.max.ru/**',route=>route.fulfill({contentType:'text/html',body:markup('max','Чат школы')}));
+   await browser.route('https://web.telegram.org/**',route=>route.fulfill({contentType:'text/html',body:markup('telegram','Расписание')}));
+   openHandoff=async url=>{
+    const page=await browser.newPage();
+    await page.goto(url);
+    return {close:()=>page.close(),status:()=>page.locator('#status').textContent()};
+   };
   }
-  const imagePage=await browser.newPage();
-  if(isYandex)assert.match(await imagePage.evaluate(()=>navigator.userAgent),/YaBrowser\//);
-  const data=await imagePage.evaluate(()=>{
-   const canvas=document.createElement('canvas');canvas.width=canvas.height=100;
-   const paint=canvas.getContext('2d');paint.fillStyle='#397291';paint.fillRect(0,0,100,100);
-   return canvas.toDataURL('image/jpeg').split(',')[1];
-  });
-  await imagePage.close();
-  const size=Buffer.from(data,'base64').length;
-  await browser.route('https://web.max.ru/**',route=>route.fulfill({contentType:'text/html',body:markup('max','Чат школы')}));
-  await browser.route('https://web.telegram.org/**',route=>route.fulfill({contentType:'text/html',body:markup('telegram','Расписание')}));
   async function issue(service,overrides={},validSignature=true){
    const ticket=randomBytes(24).toString('hex');
    const draft={service,...destination[service],name,data,...overrides};
@@ -158,16 +210,27 @@ async function launchYandex(dir,extension){
     draft.signature=createHmac('sha256',validSignature?pairingKey:randomBytes(32)).update(fields.join('\n')).digest('hex');
    }
    const result=new Promise(resolve=>jobs.set(ticket,{draft,resolve}));
-   const handoff=await browser.newPage();
-   await handoff.goto(url);
+   const handoff=await openHandoff(url);
    let timer;
    try {
     return await Promise.race([result,new Promise((_,reject)=>{timer=setTimeout(async()=>{
-     reject(Error('No browser response: '+(await handoff.locator('#status').textContent()).trim()+
-      ' | active workers: '+browser.serviceWorkers().map(worker=>worker.url()).join(', ')));
+     const status=await handoff.status().catch(error=>error.message);
+     reject(Error('No browser response: '+status));
     },18000)})]);
    } finally {clearTimeout(timer);jobs.delete(ticket);await handoff.close()}
   }
+  if(readyYandex){
+   console.log('Opened isolated MAX fixture in Yandex Browser');
+   assert.equal(await issue('max',{send:true},false),'not-paired');
+   assert.equal(await issue('max',{send:true,title:'Другой чат'}),'wrong-chat');
+   assert.equal(await readyYandex.evaluate('window.sent'),0);
+   await readyYandex.evaluate("document.querySelector('header').remove();document.querySelector('#school').setAttribute('aria-selected','true')");
+   assert.equal(await issue('max',{send:true}),'send-clicked');
+   assert.deepEqual(await readyYandex.evaluate('({sent:window.sent,other:window.otherSent})'),{sent:1,other:0});
+   console.log('Yandex Browser: selected MAX chat received exactly one Send click');
+   return;
+  }
+  const size=Buffer.from(data,'base64').length;
   const max=await browser.newPage();
   await max.goto(destination.max.url);
   assert.equal(await issue('max',{title:'Другой чат'}),'wrong-chat');
@@ -230,7 +293,7 @@ async function launchYandex(dir,extension){
   assert.deepEqual(await telegram.evaluate(()=>window.received),{name,mime:'image/jpeg',size});
   assert.equal(await telegram.evaluate(()=>window.sent),0);
   assert.equal(await issue('telegram',{url:'https://t.me/School'}),'failed');
-  console.log((isYandex?'Yandex Browser':'Chromium')+': MAX signed single-click send, selected chat matching, ambiguity checks and Telegram photo paste');
+  console.log('Chromium: MAX signed single-click send, selected chat matching, ambiguity checks and Telegram photo paste');
  } finally {
   await closeBrowser?.();
   await new Promise(resolve=>server.close(resolve));
