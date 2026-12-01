@@ -24,12 +24,12 @@ showPrint=function(options){
  let prefs=PrintTools.preferences(settings.printLayout?.schema===2?settings.printLayout:PrintTools.defaults),drawTimer,allFit=false,exporting=false;
  if(initialView==='teachers'||initialView==='classes')prefs.view=initialView;
  const native=window.DESKTOP?.native?window.go?.main?.DesktopBridge:null;
- const printVersion=window.DESKTOP?.version||'5.4.29';
+ const printVersion=window.DESKTOP?.version||'5.4.30';
  const shareMax=typeof native?.SendMAXSchedule==='function';
  const shareWeb=typeof native?.OpenChatPhoto==='function'&&typeof native?.ValidateChatDestination==='function';
+ const sendMAXWeb=typeof native?.SendMAXWebPhoto==='function';
  const bundledExtension=typeof native?.OpenChatExtensionFolder==='function';
  const messengers={max:'MAX',telegram:'Telegram'};
- const webAction=shareMax?6:5;
  const webPreferences=window.localStorage;
  let webService=webPreferences.getItem('parallel.webMessenger')==='telegram'?'telegram':'max';
  let webTarget=null,webChanging=false;
@@ -48,7 +48,9 @@ showPrint=function(options){
  <p id="print-web-extension-error" role="status"></p>
  <small>В браузере откройте <code>chrome://extensions</code>, <code>edge://extensions</code> или <code>browser://extensions</code> в Яндекс Браузере. Включите режим разработчика и, если доступна загрузка распакованных расширений, выберите папку с <code>manifest.json</code>.</small>
  </details>`:'<small>Для прикрепления нужно расширение «Параллель — Фото для чата» в браузере по умолчанию.</small>'}
- <small>Для вставки через Ctrl+V используйте копирование фото.</small></fieldset>`:'';
+ <details><summary>Ручная вставка фото</summary>
+ <button type="button" id="print-web-copy">Скопировать фото и открыть чат</button>
+ <small>В открытом чате нажмите Ctrl+V.</small></details></fieldset>`:'';
  let maxTarget=null,maxChanging=false;
  const shareControls=shareMax?`<fieldset class="print-fields print-export-max"><legend>Бот MAX</legend>
  <p id="print-max-target" role="status">Загружаю подключение…</p>
@@ -56,6 +58,7 @@ showPrint=function(options){
  <label class="field">ID чата<input id="print-max-chat" type="text" autocomplete="off"></label>
  <label class="field">Токен бота<input id="print-max-token" type="password" autocomplete="off" spellcheck="false"></label>
  <div><button type="button" id="print-max-connect">Проверить и сохранить</button><button type="button" id="print-max-disconnect">Удалить подключение</button></div>
+ <button type="button" id="print-max-send">Отправить через бота MAX</button>
  </details></fieldset>`:'';
  let exportDirectory=native?(window.localStorage?.getItem('parallel.exportDirectory')||''):'';
  const exportFolderControls=native?`<fieldset class="print-fields print-export-folder"><legend>Сохранение файлов</legend><label class="field">Папка по умолчанию<input id="print-export-directory" type="text" readonly value="${h(exportDirectory)}" placeholder="Не выбрана — Windows предложит последнюю папку"></label><div><button type="button" id="print-export-choose">Выбрать папку…</button><button type="button" id="print-export-reset" ${exportDirectory?'':'disabled'}>Сбросить</button></div><small>Экспорт открывает «Сохранить как» в этой папке.</small></fieldset>`:'';
@@ -99,21 +102,12 @@ showPrint=function(options){
   const {name,blob}=await createScheduleJPEG($('#paper-preview'),printDate,prefs.view);
   return download(name,blob,'image/jpeg');
  })},
- ...shareMax?[{text:'Отправить в MAX',action:()=>exportPrint('JPEG для MAX',async()=>{
-  const target=maxTarget;
-  if(!target?.chatId)throw Error('Сначала настройте чат MAX');
-  const {blob}=await createScheduleJPEG($('#paper-preview'),printDate,prefs.view,7680);
-  await native.SendMAXSchedule(target.chatId,prefs.view,printDate,ParallelWire.toBase64(new Uint8Array(await blob.arrayBuffer())));
-  return 'Расписание отправлено в MAX · '+target.title;
- })}]:[],
- ...shareWeb?[
-  {text:'Прикрепить фото',action:()=>openWebPhoto(false)},
-  {text:'Скопировать фото и открыть чат',action:()=>openWebPhoto(true)}
- ]:[]
+ ...shareWeb?[{text:'Фото в веб-чат',action:()=>openWebPhoto(false)}]:[]
  ]);
  const modal=$('#dialog');
  const webProgress=document.createElement('p');
  if(shareWeb){
+  $('#print-web-copy').onclick=()=>openWebPhoto(true);
   if(!printWebJob?.pending)printWebJob=null;
   webProgress.className='print-web-progress';webProgress.setAttribute('role','status');webProgress.hidden=true;
   modal.querySelector('.dialog-footer').prepend(webProgress);
@@ -189,12 +183,20 @@ showPrint=function(options){
   native.GetMAXTarget().then(showTarget).catch(e=>{status.textContent=e.message||e}).finally(()=>{connect.disabled=disconnect.disabled=false});
   connect.onclick=()=>changeTarget(()=>native.ConfigureMAX(token.value,chat.value));
   disconnect.onclick=()=>changeTarget(async()=>{await native.ClearMAXTarget();return null});
+  $('#print-max-send').onclick=()=>exportPrint('JPEG для MAX',async()=>{
+   const target=maxTarget;
+   if(!target?.chatId)throw Error('Сначала настройте чат MAX');
+   const {blob}=await createScheduleJPEG($('#paper-preview'),printDate,prefs.view,7680);
+   await native.SendMAXSchedule(target.chatId,prefs.view,printDate,ParallelWire.toBase64(new Uint8Array(await blob.arrayBuffer())));
+   return 'Расписание отправлено в MAX · '+target.title;
+  });
  }
  async function openWebPhoto(clipboard){
   if(exporting||printWebJob?.pending||webChanging||!webTarget?.url)return;
   clearTimeout(drawTimer);readControls();draw();
   if(!allFit)return;
   const {url,title}=webTarget,service=webService,date=printDate,layout={...prefs};
+  const send=!clipboard&&service==='max'&&sendMAXWeb;
   const job={pending:true,status:'Создаю JPEG для '+messengers[service]+'…'};
   printWebJob=job;refreshPrintWebJob?.();
   try{
@@ -202,9 +204,10 @@ showPrint=function(options){
    const data=ParallelWire.toBase64(new Uint8Array(await blob.arrayBuffer()));
    if(!modal.open||!webProgress.isConnected){job.status='Подготовка фото отменена.';return}
    store(layout);
-   job.status=clipboard?'Копирую JPEG и открываю чат…':'Ожидаю расширение в браузере до 36 секунд. Окно печати можно закрыть.';
+   job.status=clipboard?'Копирую JPEG и открываю чат…':send?'Готовлю отправку в MAX · '+title:'Ожидаю расширение в браузере до 36 секунд. Окно печати можно закрыть.';
    refreshPrintWebJob?.();
-   job.status=await native.OpenChatPhoto(service,url,title,layout.view,date,data,clipboard);
+   job.status=send?await native.SendMAXWebPhoto(url,title,layout.view,date,data):
+    await native.OpenChatPhoto(service,url,title,layout.view,date,data,clipboard);
   }catch(e){job.status='Фото для '+messengers[service]+' · '+(e.message||e)}
   finally{job.pending=false;refreshPrintWebJob?.()}
  }
@@ -248,10 +251,11 @@ showPrint=function(options){
   if(shareWeb&&!webProgress.isConnected)return;
   for(const idx of [1,2,4])$('#dialog-action-'+idx).disabled=exporting||!allFit;
   $('#dialog-action-3').disabled=exporting||!classes.length;
-  if(shareMax)$('#dialog-action-5').disabled=exporting||!allFit||!maxTarget||maxChanging;
+  if(shareMax)$('#print-max-send').disabled=exporting||!allFit||!maxTarget||maxChanging||!!printWebJob?.pending;
   if(shareWeb){
-   const attach=$('#dialog-action-'+webAction),copy=$('#dialog-action-'+(webAction+1));
-   attach.textContent='Прикрепить фото в '+messengers[webService];
+   const attach=$('#dialog-action-5'),copy=$('#print-web-copy');
+   attach.textContent=(webService==='max'&&sendMAXWeb?'Отправить фото в ':'Прикрепить фото в ')+messengers[webService];
+   attach.title=webTarget?.title||'';
    attach.disabled=copy.disabled=exporting||!allFit||!webTarget?.url||webChanging||!!printWebJob?.pending;
    webProgress.textContent=printWebJob?.status||'';
    webProgress.hidden=!webProgress.textContent;

@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"image"
@@ -13,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,12 +28,20 @@ func TestPrepareChatExtension(t *testing.T) {
 	if err != nil || dir != filepath.Join(appDir, "browser-extension") {
 		t.Fatalf("prepare extension: %q, %v", dir, err)
 	}
+	pairingPath := filepath.Join(dir, "pairing.json")
+	key, err := readChatPairingKey(pairingPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	manifest := filepath.Join(dir, "manifest.json")
 	if err := os.WriteFile(manifest, []byte(`{"version":"0.1.0"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if updated, err := prepareChatExtension(appDir); err != nil || updated != dir {
 		t.Fatalf("update extension: %q, %v", updated, err)
+	}
+	if reloaded, err := readChatPairingKey(pairingPath); err != nil || reloaded != key {
+		t.Fatalf("preparing the extension again changed the pairing key: %v", err)
 	}
 	for _, name := range []string{"manifest.json", "handoff.js", "worker.js", "composer.js", "README.md"} {
 		want, err := bundled.ReadFile("browser-extension/" + name)
@@ -39,6 +51,48 @@ func TestPrepareChatExtension(t *testing.T) {
 		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || !bytes.Equal(got, want) {
 			t.Errorf("%s is missing or differs from bundle: %v", name, err)
 		}
+	}
+}
+
+func TestChatPhotoSignedSendTicket(t *testing.T) {
+	draft := chatDraft{Send: true, Service: "max", URL: "https://web.max.ru/#test", Title: "Школьный чат", Name: "Расписание Классы 2026-11-17.jpg", Data: "jpeg", signingKey: [32]byte{1, 2, 3}}
+	client := &http.Client{Timeout: 2 * time.Second}
+	status, err := launchChatHandoff(draft, func(link string) error {
+		u, err := url.Parse(link)
+		if err != nil || !strings.HasPrefix(u.Path, "/parallel-photo/v2/") {
+			t.Fatal("unexpected send ticket", link, err)
+		}
+		request := func(method, suffix, data string) *http.Response {
+			req, _ := http.NewRequest(method, link+suffix, strings.NewReader(data))
+			req.Header.Set("X-Parallel-Photo", "1")
+			req.Header.Set("Origin", "http://"+u.Host)
+			result, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return result
+		}
+		job := request("GET", "/job", "")
+		defer job.Body.Close()
+		var received chatDraft
+		if job.StatusCode != http.StatusOK || json.NewDecoder(job.Body).Decode(&received) != nil || !received.Send || received.Expires <= time.Now().UnixMilli() {
+			t.Fatal("invalid send job")
+		}
+		mac := hmac.New(sha256.New, draft.signingKey[:])
+		fields := []string{link, draft.Service, draft.URL, draft.Title, draft.Name, strconv.FormatInt(received.Expires, 10), draft.Data}
+		_, _ = io.WriteString(mac, strings.Join(fields, "\n"))
+		if received.Signature != hex.EncodeToString(mac.Sum(nil)) {
+			t.Fatal("send signature does not match its destination and payload")
+		}
+		result := request("POST", "/result", `{"status":"send-clicked"}`)
+		defer result.Body.Close()
+		if result.StatusCode != http.StatusNoContent {
+			t.Fatal(result.Status)
+		}
+		return nil
+	}, 4*time.Second)
+	if err != nil || status != chatHandoffResult("send-clicked") {
+		t.Fatal(status, err)
 	}
 }
 

@@ -1,5 +1,5 @@
 (() => {
-  if (!/^\/parallel-photo\/v1\/[a-f0-9]{48}$/.test(location.pathname) || location.search || location.hash) return;
+  if (!/^\/parallel-photo\/v[12]\/[a-f0-9]{48}$/.test(location.pathname) || location.search || location.hash) return;
   const status = document.querySelector('#status');
   if (!status) return;
   const options = { headers: { 'X-Parallel-Photo': '1' }, cache: 'no-store', credentials: 'omit', redirect: 'error' };
@@ -10,10 +10,13 @@
     const draft = await response.json();
     const result = await chrome.runtime.sendMessage({ action: 'prepare-photo', draft });
     const states = {
+      'send-clicked': 'В MAX нажата кнопка отправки фото. Проверьте появление сообщения в чате.',
+      'draft-only': 'Фото осталось черновиком. Проверьте адресата и нажмите «Отправить» в MAX.',
+      'not-paired': 'Загрузите расширение из папки, открытой в «Параллели», или перезагрузите его в браузере.',
       attached: 'В чате появилось превью. Проверьте его и нажмите «Отправить».',
       unconfirmed: 'Проверьте, появилось ли фото в черновике. Для ручной вставки есть кнопка «Скопировать фото» в «Параллели».',
       'wrong-chat': 'Чат не подтверждён. Откройте нужный чат и проверьте его заголовок в настройках «Параллели».',
-      ambiguous: 'Подходит несколько вкладок. Оставьте одну и повторите.',
+      ambiguous: 'Найдено несколько чатов или вкладок с этим названием. Оставьте одну вкладку либо укажите адрес именно нужного чата.',
       busy: 'В чате уже есть черновик или открыто окно. Завершите работу с ним и повторите.',
       failed: 'Не удалось прикрепить фото. Используйте «Скопировать фото» или «Сохранить JPEG».'
     };

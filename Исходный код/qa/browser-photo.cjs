@@ -5,9 +5,8 @@ const fs=require('node:fs/promises');
 const http=require('node:http');
 const os=require('node:os');
 const path=require('node:path');
-const {randomBytes}=require('node:crypto');
+const {createHmac,randomBytes}=require('node:crypto');
 
-const prefix='/parallel-photo/v1/';
 const markup=(type,title)=>`<!doctype html><meta charset="utf-8">
 <aside class="chat-list" style="background:#ddd;width:260px;position:absolute;height:100%;left:0;top:0"><button id="school">Чат школы</button></aside>
 <header style="position:absolute;top:0;left:265px;right:0;height:58px"><span>${title}</span></header>
@@ -17,14 +16,22 @@ ${type==='max'?'<input type="file" accept="image/jpeg,image/png,video/mp4" hidde
 <script>
  window.sent=0;
  document.getElementById('school').onclick=()=>document.querySelector('header span').textContent='Чат школы';
- document.getElementById('send').onclick=()=>window.sent++;
+ window.otherSent=0;
+ document.getElementById('send').onclick=()=>window.otherSent++;
  function preview(photo) {
   if(!photo)return;
   window.received={name:photo.name,mime:photo.type,size:photo.size};
   const section=document.createElement('section');
   section.setAttribute('role','dialog');
   const image=document.createElement('img');
-  image.width=100;image.height=100;image.src=URL.createObjectURL(photo);section.append(image);
+  image.width=100;image.height=100;
+  image.src=URL.createObjectURL(window.previewOther ? new Blob([window.otherImage],{type:'image/jpeg'}) : photo);
+  section.append(image);
+  const send=document.createElement('button');
+  send.textContent=window.previewNoSend?'Закрыть':'Отправить';
+  send.onclick=()=>{window.sent++;section.remove()};
+  section.append(send);
+  if(window.changeChat)document.querySelector('header span').textContent='Другой чат';
   document.body.append(section);
  }
  const input=document.querySelector('input[type=file]');
@@ -41,10 +48,12 @@ const name='Расписание Классы 2026-11-17.jpg';
  const profile=await fs.mkdtemp(path.join(os.tmpdir(),'parallel-chat-qa-'));
  const ext=path.join(profile,'extension');
  await fs.cp(path.join(__dirname,'..','browser-extension'),ext,{recursive:true});
+ const pairingKey=randomBytes(32);
+ await fs.writeFile(path.join(ext,'pairing.json'),JSON.stringify(pairingKey.toString('hex')));
  let browser;
  const jobs=new Map();
  const server=http.createServer((req,res)=>{
-  const [ticket,action]=req.url.slice(prefix.length).split('/');
+  const [,ticket,action]=/^\/parallel-photo\/v[12]\/([a-f0-9]{48})(?:\/(\w+))?$/.exec(req.url)||[];
   const job=jobs.get(ticket);
   if(!job){res.writeHead(404).end();return}
   if(!action){res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<p id="status"></p>');return}
@@ -77,12 +86,18 @@ const name='Расписание Классы 2026-11-17.jpg';
   const size=Buffer.from(data,'base64').length;
   await browser.route('https://web.max.ru/**',route=>route.fulfill({contentType:'text/html',body:markup('max','Чат школы')}));
   await browser.route('https://web.telegram.org/**',route=>route.fulfill({contentType:'text/html',body:markup('telegram','Расписание')}));
-  async function issue(service,overrides={}){
+  async function issue(service,overrides={},validSignature=true){
    const ticket=randomBytes(24).toString('hex');
    const draft={service,...destination[service],name,data,...overrides};
+   const url='http://127.0.0.1:'+server.address().port+'/parallel-photo/'+(draft.send?'v2':'v1')+'/'+ticket;
+   if(draft.send){
+    draft.expires=Date.now()+35000;
+    const fields=[url,service,draft.url,draft.title,draft.name,draft.expires,draft.data];
+    draft.signature=createHmac('sha256',validSignature?pairingKey:randomBytes(32)).update(fields.join('\n')).digest('hex');
+   }
    const result=new Promise(resolve=>jobs.set(ticket,{draft,resolve}));
    const handoff=await browser.newPage();
-   await handoff.goto('http://127.0.0.1:'+server.address().port+prefix+ticket);
+   await handoff.goto(url);
    let timer;
    try {
     return await Promise.race([result,new Promise((_,reject)=>{timer=setTimeout(async()=>{
@@ -106,6 +121,22 @@ const name='Расписание Классы 2026-11-17.jpg';
   await max.locator('header span').evaluate(el=>el.textContent='Другой открытый чат');
   assert.equal(await issue('max'),'attached');
   assert.equal(await max.locator('header span').textContent(),'Чат школы');
+  await max.reload();
+  assert.equal(await issue('max',{send:true},false),'not-paired');
+  assert.equal(await issue('max',{send:true,title:'Другой чат'}),'wrong-chat');
+  assert.equal(await max.evaluate(()=>window.received),undefined);
+  assert.equal(await issue('max',{send:true}),'send-clicked');
+  assert.deepEqual(await max.evaluate(()=>({sent:window.sent,other:window.otherSent})),{sent:1,other:0});
+  for(const mode of ['previewNoSend','previewOther','changeChat']){
+   await max.reload();
+   await max.evaluate(mode=>{
+    window[mode]=true;
+    const canvas=document.createElement('canvas');canvas.width=80;canvas.height=80;
+    window.otherImage=Uint8Array.from(atob(canvas.toDataURL('image/jpeg').split(',')[1]),c=>c.charCodeAt(0));
+   },mode);
+   assert.equal(await issue('max',{send:true}),'draft-only',mode);
+   assert.deepEqual(await max.evaluate(()=>({sent:window.sent,other:window.otherSent})),{sent:0,other:0});
+  }
   await max.close();
   const telegramResult=await issue('telegram');
   if(telegramResult!=='attached'){
@@ -120,7 +151,7 @@ const name='Расписание Классы 2026-11-17.jpg';
   assert.deepEqual(await telegram.evaluate(()=>window.received),{name,mime:'image/jpeg',size});
   assert.equal(await telegram.evaluate(()=>window.sent),0);
   assert.equal(await issue('telegram',{url:'https://t.me/School'}),'failed');
-  console.log('Chromium extension: MAX photo input, Telegram photo paste, exact chat matching, ambiguous and busy states, no Send clicks');
+  console.log('Chromium extension: MAX signed single-click send, unsigned requests blocked, draft fallback, exact chat matching and Telegram photo paste');
  } finally {
   await browser?.close();
   await new Promise(resolve=>server.close(resolve));

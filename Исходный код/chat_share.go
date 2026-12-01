@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,11 +27,15 @@ import (
 const chatImageLimit = 12 << 20
 
 type chatDraft struct {
-	Service string `json:"service"`
-	URL     string `json:"url"`
-	Title   string `json:"title"`
-	Name    string `json:"name"`
-	Data    string `json:"data"`
+	Service    string `json:"service"`
+	URL        string `json:"url"`
+	Title      string `json:"title"`
+	Name       string `json:"name"`
+	Data       string `json:"data"`
+	Send       bool   `json:"send,omitempty"`
+	Expires    int64  `json:"expires,omitempty"`
+	Signature  string `json:"signature,omitempty"`
+	signingKey [32]byte
 }
 
 func validateChatDestination(service, address, title string) (chatDraft, error) {
@@ -67,6 +74,8 @@ func (b *DesktopBridge) ValidateChatDestination(service, address, title string) 
 }
 
 func (b *DesktopBridge) OpenChatExtensionFolder() (string, error) {
+	b.chatExtensionMu.Lock()
+	defer b.chatExtensionMu.Unlock()
 	dir, err := prepareChatExtension(b.dir)
 	if err != nil {
 		return "", err
@@ -97,10 +106,48 @@ func prepareChatExtension(appDir string) (string, error) {
 			return "", err
 		}
 	}
+	pairingPath := filepath.Join(dir, "pairing.json")
+	if _, err := readChatPairingKey(pairingPath); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		var key [32]byte
+		if _, err := rand.Read(key[:]); err != nil {
+			return "", err
+		}
+		raw, _ := json.Marshal(hex.EncodeToString(key[:]))
+		if err := atomicWrite(pairingPath, raw); err != nil {
+			return "", err
+		}
+	}
 	return dir, nil
 }
 
+func readChatPairingKey(path string) ([32]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	var key string
+	if json.Unmarshal(raw, &key) != nil {
+		return [32]byte{}, errors.New("повреждена настройка подключения расширения")
+	}
+	decoded, err := hex.DecodeString(key)
+	if err != nil || len(decoded) != 32 {
+		return [32]byte{}, errors.New("повреждена настройка подключения расширения")
+	}
+	return [32]byte(decoded), nil
+}
+
 func (b *DesktopBridge) OpenChatPhoto(service, address, title, view, date, data string, clipboard bool) (string, error) {
+	return b.openChatPhoto(service, address, title, view, date, data, clipboard, false)
+}
+
+func (b *DesktopBridge) SendMAXWebPhoto(address, title, view, date, data string) (string, error) {
+	return b.openChatPhoto("max", address, title, view, date, data, false, true)
+}
+
+func (b *DesktopBridge) openChatPhoto(service, address, title, view, date, data string, clipboard, send bool) (string, error) {
 	draft, err := validateChatDestination(service, address, title)
 	if err != nil {
 		return "", err
@@ -127,11 +174,18 @@ func (b *DesktopBridge) OpenChatPhoto(service, address, title, view, date, data 
 		return "Фото в буфере. Откройте нужный диалог, нажмите Ctrl+V и проверьте превью.", nil
 	}
 	if !b.chatDraftMu.TryLock() {
-		return "", errors.New("дождитесь завершения предыдущего прикрепления")
+		return "", errors.New("дождитесь завершения предыдущей операции с фото")
 	}
 	defer b.chatDraftMu.Unlock()
 	draft.Name = "Расписание " + viewLabel + " " + date + ".jpg"
 	draft.Data = data
+	draft.Send = send
+	if send {
+		draft.signingKey, err = readChatPairingKey(filepath.Join(b.dir, "browser-extension", "pairing.json"))
+		if err != nil {
+			return "", errors.New("откройте папку расширения из «Параллели» и загрузите её в браузере")
+		}
+	}
 	return launchChatHandoff(draft, openBrowser, 36*time.Second)
 }
 
@@ -152,8 +206,21 @@ func launchChatHandoff(draft chatDraft, open func(string) error, timeout time.Du
 		return "", err
 	}
 	host := listener.Addr().String()
-	path := "/parallel-photo/v1/" + hex.EncodeToString(token[:])
+	protocol := "v1"
+	if draft.Send {
+		protocol = "v2"
+		draft.Expires = time.Now().Add(timeout - time.Second).UnixMilli()
+	}
+	path := "/parallel-photo/" + protocol + "/" + hex.EncodeToString(token[:])
 	origin := "http://" + host
+	if draft.Send {
+		mac := hmac.New(sha256.New, draft.signingKey[:])
+		for _, field := range []string{origin + path, draft.Service, draft.URL, draft.Title, draft.Name, strconv.FormatInt(draft.Expires, 10)} {
+			_, _ = mac.Write([]byte(field + "\n"))
+		}
+		_, _ = mac.Write([]byte(draft.Data))
+		draft.Signature = hex.EncodeToString(mac.Sum(nil))
+	}
 	results := make(chan string, 1)
 	server := &http.Server{
 		Handler:           chatHandoffHandler(host, path, draft, results),
@@ -171,6 +238,9 @@ func launchChatHandoff(draft chatDraft, open func(string) error, timeout time.Du
 	case result := <-results:
 		return chatHandoffResult(result), nil
 	case <-timer.C:
+		if draft.Send {
+			return "", errors.New("нет ответа об отправке. Проверьте чат перед повтором и обновите расширение из папки, открытой в «Параллели»")
+		}
 		return "", errors.New("браузер не подтвердил вложение. Проверьте расширение в браузере по умолчанию и открытый чат")
 	}
 }
@@ -215,7 +285,8 @@ func chatHandoffHandler(host, path string, draft chatDraft, results chan<- strin
 				Status string `json:"status"`
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, 256)
-			if json.NewDecoder(r.Body).Decode(&data) != nil || chatHandoffResult(data.Status) == "" {
+			if json.NewDecoder(r.Body).Decode(&data) != nil || chatHandoffResult(data.Status) == "" ||
+				(!draft.Send && (data.Status == "send-clicked" || data.Status == "draft-only")) {
 				http.Error(w, "invalid status", http.StatusBadRequest)
 				return
 			}
@@ -233,6 +304,12 @@ func chatHandoffHandler(host, path string, draft chatDraft, results chan<- strin
 
 func chatHandoffResult(status string) string {
 	switch status {
+	case "send-clicked":
+		return "В MAX нажата кнопка отправки фото. Проверьте появление сообщения в чате."
+	case "draft-only":
+		return "Фото осталось черновиком. Проверьте адресата и нажмите «Отправить» в MAX."
+	case "not-paired":
+		return "Загрузите расширение из папки, открытой в «Параллели». Если оно уже загружено из этой папки, перезагрузите его в браузере."
 	case "attached":
 		return "В чате появилось превью фото. Проверьте его и нажмите «Отправить» в браузере."
 	case "unconfirmed":
@@ -240,7 +317,7 @@ func chatHandoffResult(status string) string {
 	case "wrong-chat":
 		return "Чат не подтверждён по заголовку. Откройте нужный диалог и проверьте название в настройках."
 	case "ambiguous":
-		return "Найдено несколько подходящих вкладок. Оставьте открытым один нужный чат и повторите."
+		return "Найдено несколько чатов или вкладок с этим названием. Оставьте одну вкладку либо укажите адрес именно нужного чата."
 	case "busy":
 		return "В чате уже открыто окно вложения или набран текст. Завершите работу с ним и повторите."
 	case "failed":
