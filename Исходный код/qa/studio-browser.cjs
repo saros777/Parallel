@@ -57,16 +57,17 @@ for(const [width,height] of [[1160,856],[1280,720],[640,760]]){
  await p.setViewportSize({width,height});
  await assertPreviewFits();
  if(width>700){
+  const positions=()=>p.locator('.print-workbench').evaluate(area=>({
+   scroll:area.scrollTop, options:area.querySelector('.print-options').getBoundingClientRect().top,
+   paper:area.querySelector('#paper-preview').getBoundingClientRect().top
+  }));
+  const initial=await positions();
   await p.locator('.print-preview-stage').hover();
   await p.mouse.wheel(0,420);
   await p.waitForFunction(()=>document.querySelector('.print-workbench').scrollTop>0);
-  await p.locator('#paper-reset').scrollIntoViewIfNeeded();
-  await assertPreviewFits();
-  assert(await p.locator('.print-preview-wrap').evaluate(preview=>{
-   const area=preview.closest('.print-workbench').getBoundingClientRect();
-   const sheet=preview.getBoundingClientRect();
-   return sheet.top>=area.top-1&&sheet.bottom<=area.bottom+1;
-  }));
+  const scrolled=await positions(),distance=scrolled.scroll-initial.scroll;
+  assert(Math.abs(initial.options-scrolled.options-distance)<1);
+  assert(Math.abs(initial.paper-scrolled.paper-distance)<1);
   await p.locator('.print-workbench').evaluate(node=>node.scrollTop=0);
  }
 }
@@ -87,9 +88,30 @@ const paperTop=()=>p.locator('#paper-preview').evaluate(paper=>paper.getBounding
 const beforeDrag=await paperTop();
 await p.mouse.move(centerX,centerY);await p.mouse.down();await p.mouse.move(centerX,centerY-45,{steps:3});await p.mouse.up();
 assert(await paperTop()<beforeDrag-15,'drag moves the enlarged sheet inside the preview');
-await stage.press('ArrowUp');
+await p.keyboard.press('ArrowUp');
 assert(await paperTop()>beforeDrag-10,'keyboard moves an enlarged sheet');
 await p.locator('#print-zoom-fit').click();
+for(let step=0;step<8;step++)await p.locator('#print-zoom-in').click();
+assert.equal(await p.locator('#print-zoom-level').innerText(),'300%');
+const workbench=p.locator('.print-workbench');
+const scrollbar=await workbench.evaluate(area=>{
+ const rect=area.getBoundingClientRect();
+ return {x:rect.right-(area.offsetWidth-area.clientWidth)/2,y:rect.top+18};
+});
+const beforeThumbDrag=await paperTop();
+await p.mouse.move(scrollbar.x,scrollbar.y);await p.mouse.down();
+await p.mouse.move(scrollbar.x,scrollbar.y+70,{steps:4});await p.mouse.up();
+await p.waitForFunction(()=>document.querySelector('.print-workbench').scrollTop>50);
+assert(await paperTop()<beforeThumbDrag-50,'the single right scrollbar moves the zoomed sheet');
+await workbench.evaluate(area=>area.scrollTop=area.scrollHeight);
+assert(await workbench.evaluate(area=>{
+ const paper=area.querySelector('#paper-preview').getBoundingClientRect();
+ const bar=area.querySelector('.print-preview-label').getBoundingClientRect();
+ const bounds=area.getBoundingClientRect();
+ return paper.bottom>bar.bottom&&paper.bottom<=bounds.bottom+1;
+}),'the bottom of the enlarged sheet is reachable');
+await p.locator('#print-zoom-fit').click();
+assert.equal(await workbench.evaluate(area=>area.scrollTop),0);
 await assertPreviewFits();
 await p.locator('#print-zoom-in').click();
 await p.locator('[data-print-preset="sections"]').click();

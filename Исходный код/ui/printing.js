@@ -26,7 +26,7 @@ showPrint=function(options){
  let prefs=PrintTools.preferences(settings.printLayout?.schema===2?settings.printLayout:PrintTools.defaults),drawTimer,allFit=false,exporting=false;
  if(initialView==='teachers'||initialView==='classes')prefs.view=initialView;
  const native=window.DESKTOP?.native?window.go?.main?.DesktopBridge:null;
- const printVersion=window.DESKTOP?.version||'5.4.34';
+ const printVersion=window.DESKTOP?.version||'5.4.35';
  const shareMax=typeof native?.SendMAXSchedule==='function';
  const shareWeb=typeof native?.OpenChatPhoto==='function'&&typeof native?.ValidateChatDestination==='function';
  const sendMAXWeb=typeof native?.SendMAXWebPhoto==='function';
@@ -112,10 +112,11 @@ showPrint=function(options){
  ]);
  const modal=$('#dialog');
  const preview=$('#paper-preview'),stage=$('.print-preview-stage'),pageControls=$('.print-page-controls');
+ const workbench=$('.print-workbench'),previewWrap=$('.print-preview-wrap'),previewLabel=$('.print-preview-label');
  const previousPage=$('#print-prev-page'),nextPage=$('#print-next-page'),pageNumber=$('#print-page-number');
  const zoomOut=$('#print-zoom-out'),zoomIn=$('#print-zoom-in'),zoomFit=$('#print-zoom-fit'),zoomLevel=$('#print-zoom-level');
  const minZoom=50,maxZoom=300,zoomStep=25;
- let previewZoom=100,previewScale=1,panX=0,panY=0,drag=null;
+ let previewZoom=100,previewScale=1,panX=0,canScrollSheet=false,drag=null;
  const webProgress=document.createElement('p');
  if(shareWeb){
   $('#print-web-attach').onclick=()=>openWebPhoto(false);
@@ -127,7 +128,8 @@ showPrint=function(options){
  const stopCancel=event=>{if(exporting)event.preventDefault()};
  modal.classList.add('print-dialog');
  const previewResize=new ResizeObserver(fitPreview);
- previewResize.observe(stage);
+ previewResize.observe(workbench);
+ previewResize.observe(previewLabel);
  modal.addEventListener('cancel',stopCancel);
  modal.addEventListener('close',()=>{clearTimeout(drawTimer);previewResize.disconnect();if(refreshPrintWebJob===updateActions)refreshPrintWebJob=null;modal.removeEventListener('cancel',stopCancel);modal.classList.remove('print-dialog')},{once:true});
  if(native){
@@ -298,20 +300,24 @@ showPrint=function(options){
  }
  function fitPreview(){
   if(!preview.offsetWidth||!preview.offsetHeight)return;
-  const fit=Math.max(0,Math.min(1,(stage.clientWidth-24)/preview.offsetWidth,(stage.clientHeight-24)/preview.offsetHeight));
+  const baseHeight=parseFloat(getComputedStyle(previewWrap).minHeight);
+  const frameHeight=previewLabel.offsetHeight+previewWrap.offsetHeight-previewWrap.clientHeight;
+  const availableHeight=baseHeight-frameHeight-24;
+  const fit=Math.max(0,Math.min(1,(stage.clientWidth-24)/preview.offsetWidth,availableHeight/preview.offsetHeight));
   const scale=fit*previewZoom/100,ratio=previewScale?scale/previewScale:1;
   previewScale=scale;
   preview.style.setProperty('--preview-scale',previewScale);
-  panPreview(panX*ratio,panY*ratio);
+  // Give the scaled sheet room in the shared scroll area.
+  const scaledHeight=preview.offsetHeight*previewScale;
+  canScrollSheet=scaledHeight>availableHeight+1;
+  previewWrap.style.setProperty('--preview-height',canScrollSheet?Math.ceil(scaledHeight+frameHeight+24)+'px':'0px');
+  panPreview(panX*ratio);
  }
- function panPreview(x,y){
+ function panPreview(x){
   const maxX=Math.max(0,(preview.offsetWidth*previewScale-stage.clientWidth)/2);
-  const maxY=Math.max(0,(preview.offsetHeight*previewScale-stage.clientHeight)/2);
   panX=Math.max(-maxX,Math.min(maxX,x));
-  panY=Math.max(-maxY,Math.min(maxY,y));
   preview.style.setProperty('--preview-pan-x',panX+'px');
-  preview.style.setProperty('--preview-pan-y',panY+'px');
-  const canPan=!!preview.firstElementChild&&(maxX>0||maxY>0);
+  const canPan=!!preview.firstElementChild&&(maxX>0||canScrollSheet);
   stage.classList.toggle('print-can-pan',canPan);
   stage.tabIndex=canPan?0:-1;
  }
@@ -319,34 +325,37 @@ showPrint=function(options){
   const disabled=exporting||!preview.firstElementChild;
   zoomOut.disabled=disabled||previewZoom<=minZoom;
   zoomIn.disabled=disabled||previewZoom>=maxZoom;
-  zoomFit.disabled=disabled||previewZoom===100;
+  zoomFit.disabled=disabled;
  }
  function setPreviewZoom(value){
   previewZoom=Math.max(minZoom,Math.min(maxZoom,value));
   zoomLevel.textContent=previewZoom+'%';
-  if(previewZoom<=100)panX=panY=0;
+  if(previewZoom<=100)panX=0;
   fitPreview();updateZoomControls();
  }
  zoomOut.onclick=()=>setPreviewZoom(previewZoom-zoomStep);
  zoomIn.onclick=()=>setPreviewZoom(previewZoom+zoomStep);
- zoomFit.onclick=()=>setPreviewZoom(100);
+ zoomFit.onclick=()=>{setPreviewZoom(100);workbench.scrollTop=0};
  stage.onpointerdown=event=>{
   if(event.button!==0||!event.isPrimary||exporting||!stage.classList.contains('print-can-pan'))return;
   stage.focus({preventScroll:true});
   stage.setPointerCapture(event.pointerId);
-  drag={id:event.pointerId,x:event.clientX-panX,y:event.clientY-panY};
+  drag={id:event.pointerId,x:event.clientX-panX,y:event.clientY+workbench.scrollTop};
   stage.classList.add('print-dragging');
   event.preventDefault();
  };
  stage.onpointermove=event=>{
-  if(drag?.id===event.pointerId)panPreview(event.clientX-drag.x,event.clientY-drag.y);
+  if(drag?.id!==event.pointerId)return;
+  panPreview(event.clientX-drag.x);
+  if(canScrollSheet)workbench.scrollTop=drag.y-event.clientY;
  };
  stage.onlostpointercapture=()=>{drag=null;stage.classList.remove('print-dragging')};
- const panKeys={ArrowLeft:[40,0],ArrowRight:[-40,0],ArrowUp:[0,40],ArrowDown:[0,-40]};
+ const panKeys={ArrowLeft:[40,0],ArrowRight:[-40,0],ArrowUp:[0,-40],ArrowDown:[0,40]};
  stage.onkeydown=event=>{
   if(exporting||stage.tabIndex<0||!Object.hasOwn(panKeys,event.key))return;
   const [x,y]=panKeys[event.key];
-  panPreview(panX+x,panY+y);
+  panPreview(panX+x);
+  if(y)workbench.scrollTop+=y;
   event.preventDefault();
  };
  function showPreviewPage(index){
