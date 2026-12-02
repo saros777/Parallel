@@ -17,9 +17,12 @@
 dialog.print-dialog{width:min(1160px,96vw);max-width:96vw;height:90vh;overflow:hidden}
 .print-dialog #dialog-content{height:100%;display:flex;flex-direction:column}
 .print-dialog .dialog-header,.print-dialog .dialog-footer{flex:none}
-.print-dialog .dialog-body{flex:1;display:flex;flex-direction:column;min-height:0;max-height:none;overflow:hidden}
-.print-workbench{flex:1;min-height:0;display:grid;grid-template: minmax(0,1fr) / 235px minmax(0,1fr);gap:20px}
-.print-options{min-width:0;overflow:auto;padding-inline-end:8px;overscroll-behavior:contain}
+.print-dialog .dialog-body{flex:1;display:flex;flex-direction:column;min-height:0;max-height:none;overflow:hidden;padding:0}
+.print-workbench{flex:1;min-height:0;display:grid;grid-template-columns:235px minmax(0,1fr);align-items:start;gap:20px;padding:0 24px 24px;overflow-x:hidden;overflow-y:scroll;overscroll-behavior:contain;container-type:size}
+.print-workbench::-webkit-scrollbar{width:12px}
+.print-workbench::-webkit-scrollbar-track{background:var(--soft)}
+.print-workbench::-webkit-scrollbar-thumb{background:var(--muted);border:3px solid var(--soft);border-radius:8px}
+.print-options{min-width:0}
 .print-selection{font-size:13px;line-height:1.5;margin:0 0 14px}
 .print-options .field{margin-bottom:12px;font-size:12px}
 .print-options .form-grid{gap:10px}
@@ -31,7 +34,7 @@ dialog.print-dialog{width:min(1160px,96vw);max-width:96vw;height:90vh;overflow:h
 .print-options button{font-size:12px;min-height:32px}
 #print-fit-status{font-size:13px;font-weight:600;line-height:1.5;color:var(--accent)}
 #print-fit-status.print-warning{color:var(--danger)}
-.print-preview-wrap{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--soft);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.print-preview-wrap{position:sticky;top:0;height:100cqh;min-width:0;display:flex;flex-direction:column;background:var(--soft);border:1px solid var(--line);border-radius:4px;overflow:hidden}
 .print-preview-label{flex:none;display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:38px;padding:4px 12px;border-bottom:1px solid var(--line);font-size:12px}
 .print-page-controls{display:flex;align-items:center;gap:8px;white-space:nowrap}
 .print-page-controls[hidden]{display:none}
@@ -64,7 +67,7 @@ dialog.print-dialog{width:min(1160px,96vw);max-width:96vw;height:90vh;overflow:h
 .print-cancelled .print-primary-line{text-decoration:line-through}
 .print-key{font:400 9pt/1.2 Inter,sans-serif;margin-top:2mm}
 .print-empty{color:#888;display:block;text-align:center}
-@media(max-width:700px){.print-workbench{grid-template:minmax(0,2fr) minmax(0,3fr) / minmax(0,1fr);gap:10px}}
+@media(max-width:700px){.print-workbench{grid-template-columns:minmax(0,1fr);gap:12px;padding:0 12px 12px}.print-preview-wrap{grid-row:1;position:static;height:65cqh}}
 @media print{
  body{margin:0!important;background:white!important}
  .print-compact-sheet{max-width:100%;margin:0;padding:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
@@ -74,7 +77,7 @@ dialog.print-dialog{width:min(1160px,96vw);max-width:96vw;height:90vh;overflow:h
  .print-compact-sheet{break-after:page}
  .print-compact-sheet:last-child{break-after:auto}
 }
-.print-presets{flex:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:18px}
+.print-presets{flex:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:18px 24px 16px}
 .print-presets button{padding:10px;text-align:left;background:var(--surface);border:1px solid var(--line)}
 .print-presets button strong{display:block;font-size:13px}
 .print-presets button span{display:block;font-size:12px;font-weight:400;margin-top:4px;line-height:1.35}
@@ -85,7 +88,7 @@ dialog.print-dialog{width:min(1160px,96vw);max-width:96vw;height:90vh;overflow:h
 .print-dialog .dialog-footer{flex-wrap:wrap}
 .print-web-progress{flex:0 0 100%;margin:0;color:var(--accent);text-align:left}
 .print-web-chat [hidden]{display:none}
-@media(max-width:700px){.print-presets{margin-bottom:10px}.print-presets button{padding:6px}.print-presets button strong{font-size:11px}.print-presets button span{display:none}}
+@media(max-width:700px){.print-presets{margin:12px 12px 10px}.print-presets button{padding:6px}.print-presets button strong{font-size:11px}.print-presets button span{display:none}}
 .room-directory{max-height:42vh;overflow:auto;border:1px solid var(--line)}
 .room-directory td{padding:5px 10px}.room-directory select{min-width:145px;max-width:100%}
 .room-pool{display:grid;grid-template-columns:repeat(auto-fit,minmax(65px,1fr));gap:5px}

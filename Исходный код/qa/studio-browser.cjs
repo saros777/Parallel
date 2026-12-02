@@ -5,7 +5,7 @@ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'parallel-studio-qa-'));
 const server=spawn(path.resolve(process.argv[2]),['--no-browser','--port','0','--data-dir',temp],{stdio:'ignore'});
 let session;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
-(async()=>{const b=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});try{const p=await b.newPage({viewport:{width:1440,height:900}}),errors=[];p.on('pageerror',e=>{errors.push(e.message);console.error('PAGE ERROR',e.message)});
+(async()=>{const b=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox'],ignoreDefaultArgs:['--hide-scrollbars']});try{const p=await b.newPage({viewport:{width:1440,height:900}}),errors=[];p.on('pageerror',e=>{errors.push(e.message);console.error('PAGE ERROR',e.message)});
 for(let i=0;i<200;i++){if(fs.existsSync(path.join(temp,'session.json')))break;if(server.exitCode!==null)throw Error('Test server exited: '+server.exitCode);await wait(50)}
 session=JSON.parse(fs.readFileSync(path.join(temp,'session.json')));
 // Slow last schedule script: an immediate local API reply must not render the old UI.
@@ -44,15 +44,31 @@ async function assertPreviewFits(){
  await p.waitForFunction(()=>{
   const stage=document.querySelector('.print-preview-stage').getBoundingClientRect();
   const paper=document.querySelector('#paper-preview').getBoundingClientRect();
-  return paper.height>40&&paper.left>=stage.left&&paper.right<=stage.right&&paper.top>=stage.top&&paper.bottom<=stage.bottom;
+  return paper.height>40&&paper.left>=stage.left&&paper.right<=stage.right&&paper.top>=stage.top&&paper.bottom<=stage.bottom&&
+   Math.abs(paper.left+paper.right-stage.left-stage.right)<2&&Math.abs(paper.top+paper.bottom-stage.top-stage.bottom)<2;
  });
  assert.deepEqual(await p.locator('#dialog').evaluate(dialog=>[...dialog.querySelectorAll('*')].filter(node=>
   /^(auto|scroll)$/.test(getComputedStyle(node).overflowY)&&node.scrollHeight>node.clientHeight+1
- ).map(node=>node.className)),['print-options']);
+ ).map(node=>node.className)),['print-workbench']);
+ assert(await p.locator('.print-workbench').evaluate(node=>node.offsetWidth-node.clientWidth>=10&&
+  node.closest('dialog').getBoundingClientRect().right-node.getBoundingClientRect().right<=1));
 }
 for(const [width,height] of [[1160,856],[1280,720],[640,760]]){
  await p.setViewportSize({width,height});
  await assertPreviewFits();
+ if(width>700){
+  await p.locator('.print-preview-stage').hover();
+  await p.mouse.wheel(0,420);
+  await p.waitForFunction(()=>document.querySelector('.print-workbench').scrollTop>0);
+  await p.locator('#paper-reset').scrollIntoViewIfNeeded();
+  await assertPreviewFits();
+  assert(await p.locator('.print-preview-wrap').evaluate(preview=>{
+   const area=preview.closest('.print-workbench').getBoundingClientRect();
+   const sheet=preview.getBoundingClientRect();
+   return sheet.top>=area.top-1&&sheet.bottom<=area.bottom+1;
+  }));
+  await p.locator('.print-workbench').evaluate(node=>node.scrollTop=0);
+ }
 }
 await p.setViewportSize({width:1440,height:900});
 await p.locator('[data-print-preset="sections"]').click();
