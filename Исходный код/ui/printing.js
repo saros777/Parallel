@@ -26,7 +26,7 @@ showPrint=function(options){
  let prefs=PrintTools.preferences(settings.printLayout?.schema===2?settings.printLayout:PrintTools.defaults),drawTimer,allFit=false,exporting=false;
  if(initialView==='teachers'||initialView==='classes')prefs.view=initialView;
  const native=window.DESKTOP?.native?window.go?.main?.DesktopBridge:null;
- const printVersion=window.DESKTOP?.version||'5.4.33';
+ const printVersion=window.DESKTOP?.version||'5.4.34';
  const shareMax=typeof native?.SendMAXSchedule==='function';
  const shareWeb=typeof native?.OpenChatPhoto==='function'&&typeof native?.ValidateChatDestination==='function';
  const sendMAXWeb=typeof native?.SendMAXWebPhoto==='function';
@@ -89,9 +89,11 @@ showPrint=function(options){
  <fieldset class="print-fields"><legend>Содержимое ячейки</legend>${[['subject','Предмет'],['className','Класс (в печати по учителям)'],['room','Номер кабинета без названия'],['teacher','Учитель (в печати по классам)'],['group','Подгруппа / профиль'],['abbreviate','Сокращения предметов'],['banding','Лёгкая заливка параллелей / строк']].map(([k,v])=>`<label class="checkbox-line"><input type="checkbox" data-print-field="${k}" ${checked(k)}>${v}</label>`).join('')}</fieldset>
  <button id="paper-reset">Сброс: книжный, все классы</button>
  <p id="print-fit-status" role="status"></p><p class="hint">Для обычной печати используйте A4 и масштаб 100%, выключите колонтитулы. «—» обозначает урок без кабинета.</p>${webControls}${shareControls}
- </div><div class="print-preview-wrap"><div class="print-preview-label"><span>Предпросмотр A4</span><div class="print-page-controls" hidden>
+ </div><div class="print-preview-wrap"><div class="print-preview-label"><span>Предпросмотр A4</span><div class="print-preview-tools"><div class="print-page-controls" hidden>
  <button type="button" id="print-prev-page" aria-label="Предыдущий лист">‹</button><span id="print-page-number" aria-live="polite"></span><button type="button" id="print-next-page" aria-label="Следующий лист">›</button>
- </div></div><div class="print-preview-stage"><div id="paper-preview"></div></div></div></div>`,[
+ </div><div class="print-zoom-controls" role="group" aria-label="Масштаб предпросмотра">
+ <button type="button" id="print-zoom-out" aria-label="Уменьшить масштаб">−</button><span id="print-zoom-level" aria-live="polite">100%</span><button type="button" id="print-zoom-in" aria-label="Увеличить масштаб">+</button><button type="button" id="print-zoom-fit" title="Показать лист целиком">Вписать</button>
+ </div></div></div><div class="print-preview-stage" role="group" aria-label="Лист предпросмотра"><div id="paper-preview"></div></div></div></div>`,[
  {text:'Сохранить настройки',action:()=>{readControls();store();$('#dialog').close()}},
  {text:'Печать',action:()=>{
   readControls();draw();if(!classes.length||!allFit)return;store();
@@ -111,6 +113,9 @@ showPrint=function(options){
  const modal=$('#dialog');
  const preview=$('#paper-preview'),stage=$('.print-preview-stage'),pageControls=$('.print-page-controls');
  const previousPage=$('#print-prev-page'),nextPage=$('#print-next-page'),pageNumber=$('#print-page-number');
+ const zoomOut=$('#print-zoom-out'),zoomIn=$('#print-zoom-in'),zoomFit=$('#print-zoom-fit'),zoomLevel=$('#print-zoom-level');
+ const minZoom=50,maxZoom=300,zoomStep=25;
+ let previewZoom=100,previewScale=1,panX=0,panY=0,drag=null;
  const webProgress=document.createElement('p');
  if(shareWeb){
   $('#print-web-attach').onclick=()=>openWebPhoto(false);
@@ -257,6 +262,7 @@ showPrint=function(options){
  }
  function updateActions(){
   if(shareWeb&&!webProgress.isConnected)return;
+  updateZoomControls();
   for(const idx of [1,2,4])$('#dialog-action-'+idx).disabled=exporting||!allFit;
   $('#dialog-action-3').disabled=exporting||!classes.length;
   if(shareMax)$('#print-max-send').disabled=exporting||!allFit||!maxTarget||maxChanging||!!printWebJob?.pending;
@@ -292,9 +298,57 @@ showPrint=function(options){
  }
  function fitPreview(){
   if(!preview.offsetWidth||!preview.offsetHeight)return;
-  const scale=Math.max(0,Math.min(1,(stage.clientWidth-24)/preview.offsetWidth,(stage.clientHeight-24)/preview.offsetHeight));
-  preview.style.setProperty('--preview-scale',scale);
+  const fit=Math.max(0,Math.min(1,(stage.clientWidth-24)/preview.offsetWidth,(stage.clientHeight-24)/preview.offsetHeight));
+  const scale=fit*previewZoom/100,ratio=previewScale?scale/previewScale:1;
+  previewScale=scale;
+  preview.style.setProperty('--preview-scale',previewScale);
+  panPreview(panX*ratio,panY*ratio);
  }
+ function panPreview(x,y){
+  const maxX=Math.max(0,(preview.offsetWidth*previewScale-stage.clientWidth)/2);
+  const maxY=Math.max(0,(preview.offsetHeight*previewScale-stage.clientHeight)/2);
+  panX=Math.max(-maxX,Math.min(maxX,x));
+  panY=Math.max(-maxY,Math.min(maxY,y));
+  preview.style.setProperty('--preview-pan-x',panX+'px');
+  preview.style.setProperty('--preview-pan-y',panY+'px');
+  const canPan=!!preview.firstElementChild&&(maxX>0||maxY>0);
+  stage.classList.toggle('print-can-pan',canPan);
+  stage.tabIndex=canPan?0:-1;
+ }
+ function updateZoomControls(){
+  const disabled=exporting||!preview.firstElementChild;
+  zoomOut.disabled=disabled||previewZoom<=minZoom;
+  zoomIn.disabled=disabled||previewZoom>=maxZoom;
+  zoomFit.disabled=disabled||previewZoom===100;
+ }
+ function setPreviewZoom(value){
+  previewZoom=Math.max(minZoom,Math.min(maxZoom,value));
+  zoomLevel.textContent=previewZoom+'%';
+  if(previewZoom<=100)panX=panY=0;
+  fitPreview();updateZoomControls();
+ }
+ zoomOut.onclick=()=>setPreviewZoom(previewZoom-zoomStep);
+ zoomIn.onclick=()=>setPreviewZoom(previewZoom+zoomStep);
+ zoomFit.onclick=()=>setPreviewZoom(100);
+ stage.onpointerdown=event=>{
+  if(event.button!==0||!event.isPrimary||exporting||!stage.classList.contains('print-can-pan'))return;
+  stage.focus({preventScroll:true});
+  stage.setPointerCapture(event.pointerId);
+  drag={id:event.pointerId,x:event.clientX-panX,y:event.clientY-panY};
+  stage.classList.add('print-dragging');
+  event.preventDefault();
+ };
+ stage.onpointermove=event=>{
+  if(drag?.id===event.pointerId)panPreview(event.clientX-drag.x,event.clientY-drag.y);
+ };
+ stage.onlostpointercapture=()=>{drag=null;stage.classList.remove('print-dragging')};
+ const panKeys={ArrowLeft:[40,0],ArrowRight:[-40,0],ArrowUp:[0,40],ArrowDown:[0,-40]};
+ stage.onkeydown=event=>{
+  if(exporting||stage.tabIndex<0||!Object.hasOwn(panKeys,event.key))return;
+  const [x,y]=panKeys[event.key];
+  panPreview(panX+x,panY+y);
+  event.preventDefault();
+ };
  function showPreviewPage(index){
   const sheets=[...preview.children];
   previewPage=Math.max(0,Math.min(index,sheets.length-1));

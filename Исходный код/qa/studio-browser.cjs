@@ -71,16 +71,38 @@ for(const [width,height] of [[1160,856],[1280,720],[640,760]]){
  }
 }
 await p.setViewportSize({width:1440,height:900});
+const paperSize=()=>p.locator('#paper-preview').evaluate(paper=>paper.getBoundingClientRect().height);
+const fitHeight=await paperSize();
+await p.locator('#print-zoom-out').click();
+assert.equal(await p.locator('#print-zoom-level').innerText(),'75%');
+assert(Math.abs(await paperSize()-fitHeight*.75)<1);
+await p.locator('#print-zoom-fit').click();
+assert.equal(await p.locator('#print-zoom-level').innerText(),'100%');
+await p.locator('#print-zoom-in').click();
+assert.equal(await p.locator('#print-zoom-level').innerText(),'125%');
+assert(Math.abs(await paperSize()-fitHeight*1.25)<1);
+const stage=p.locator('.print-preview-stage');
+const pane=await stage.boundingBox(),centerX=pane.x+pane.width/2,centerY=pane.y+pane.height/2;
+const paperTop=()=>p.locator('#paper-preview').evaluate(paper=>paper.getBoundingClientRect().top);
+const beforeDrag=await paperTop();
+await p.mouse.move(centerX,centerY);await p.mouse.down();await p.mouse.move(centerX,centerY-45,{steps:3});await p.mouse.up();
+assert(await paperTop()<beforeDrag-15,'drag moves the enlarged sheet inside the preview');
+await stage.press('ArrowUp');
+assert(await paperTop()>beforeDrag-10,'keyboard moves an enlarged sheet');
+await p.locator('#print-zoom-fit').click();
+await assertPreviewFits();
+await p.locator('#print-zoom-in').click();
 await p.locator('[data-print-preset="sections"]').click();
 await p.locator('#print-next-page').click();
 await p.locator('#print-next-page').click();
 assert.equal(await p.locator('#print-page-number').innerText(),'Лист 3 из 3');
 assert.equal(await p.locator('#paper-preview .print-preview-page th[scope="row"]').first().innerText(),'10а');
-await assertPreviewFits();
+assert.equal(await p.locator('#print-zoom-level').innerText(),'125%');
 const [allSheetsDownload]=await Promise.all([p.waitForEvent('download'),p.locator('#dialog-action-2').click()]);
 const allSheetsPath=path.join(temp,'all-sheets.pdf');
 await allSheetsDownload.saveAs(allSheetsPath);
 assert.match(execFileSync('pdfinfo',[allSheetsPath],{encoding:'utf8'}),/^Pages:\s+3$/m);
+await p.locator('#print-zoom-fit').click();
 await p.locator('[data-print-preset="portrait"]').click();
 for(const printDay of ['2026-09-07','2026-09-08','2026-09-09','2026-09-10','2026-09-11','2026-11-16','2026-11-17','2026-11-18','2026-11-19','2026-11-20']){await p.locator('#print-date').fill(printDay);await p.locator('#print-date').dispatchEvent('input');await p.waitForTimeout(120);const parity=await p.evaluate(day=>{const active=(studioDates.includes(day)?studioRows.filter(l=>l.date===day):E.effectiveBetween(db,day,day)).filter(l=>!l.cancelled&&!l.parked&&!l.suspended),nodes=[...document.querySelectorAll('#paper-preview [data-print-lesson]')],counts=new Map(nodes.map(n=>[n.dataset.printLesson,(nodes.filter(x=>x.dataset.printLesson===n.dataset.printLesson).length)]));return {expected:active.length,visible:nodes.length,missing:active.filter(l=>!counts.has(l.id)).map(l=>l.id),duplicates:[...counts].filter(([,n])=>n!==1),rows:document.querySelectorAll('#paper-preview tbody tr').length,fit:!document.querySelector('#print-fit-status').classList.contains('print-warning')}} ,printDay);assert.deepEqual(parity,{expected:parity.expected,visible:parity.expected,missing:[],duplicates:[],rows:25,fit:true},`print mismatch on ${printDay}`)}
 await p.locator('#paper-font').fill('14');await p.locator('#paper-font').dispatchEvent('input');await p.waitForTimeout(150);assert.equal(await p.evaluate(()=>[...document.querySelectorAll('#paper-preview .print-primary-line strong')].filter(x=>x.scrollWidth>x.clientWidth+1).length),0,'fit mode must shrink wide abbreviations instead of wrapping or clipping them');assert(!await p.locator('#print-fit-status').evaluate(e=>e.classList.contains('print-warning')));await p.locator('#paper-font').fill('10');await p.locator('#paper-font').dispatchEvent('input');await p.waitForTimeout(120);
