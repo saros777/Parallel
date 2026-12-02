@@ -1,12 +1,12 @@
 param([switch]$PortableOnly)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$msi = Join-Path $root 'dist\Parallel-5.4.31-x64.msi'
+$msi = Join-Path $root 'dist\Parallel-5.4.32-x64.msi'
 $install = Join-Path $env:LOCALAPPDATA 'Programs\ParallelDesktop'
 $data = Join-Path $env:LOCALAPPDATA 'ParallelSchool'
 $scanner = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
 $report = [ordered]@{
-    version = '5.4.31'; sourceCommit = (git -C $root rev-parse HEAD)
+    version = '5.4.32'; sourceCommit = (git -C $root rev-parse HEAD)
     os = [Environment]::OSVersion.VersionString
     installerFormat = 'Windows Installer MSI'; installerScripts = 'none'
     applicationSignature = 'NotSigned: no publisher code-signing certificate provided'
@@ -47,7 +47,7 @@ function Test-AppShortcuts([string]$Name, [switch]$Absent) {
     }
     return $desktopLinks + $menuLinks
 }
-$project = Join-Path $env:RUNNER_TEMP 'Parallel-5.4.31-School.parallel'
+$project = Join-Path $env:RUNNER_TEMP 'Parallel-5.4.32-School.parallel'
 function Write-Fixture([string]$Marker = '') {
     $rawPath = Join-Path $env:RUNNER_TEMP 'parallel-fixture-state.json'
     node (Join-Path $PSScriptRoot 'project-fixture.cjs') $rawPath
@@ -142,7 +142,7 @@ function Test-PortableArchive([switch]$Scan, [switch]$Arm64) {
         } finally { $reader.Dispose() }
         $paths += $exe
     }
-    $appZip = Join-Path $root 'dist\Parallel-5.4.31-Portable.zip'
+    $appZip = Join-Path $root 'dist\Parallel-5.4.32-Portable.zip'
     Compress-Archive -LiteralPath $paths -DestinationPath $appZip -Force
     $unpacked = Join-Path $env:RUNNER_TEMP 'parallel-without-install'
     Expand-Archive -LiteralPath $appZip -DestinationPath $unpacked
@@ -218,8 +218,8 @@ try {
     $report.checks.msiInstallAndInstalledPayloadScan = 'passed'
     Write-Fixture
     Write-Output '::notice title=Schedule fixture::Full original database prepared'
-    Copy-Item -LiteralPath $project -Destination (Join-Path $root 'dist\Parallel-5.4.31-School.parallel')
-    Scan-Path (Join-Path $root 'dist\Parallel-5.4.31-School.parallel')
+    Copy-Item -LiteralPath $project -Destination (Join-Path $root 'dist\Parallel-5.4.32-School.parallel')
+    Scan-Path (Join-Path $root 'dist\Parallel-5.4.32-School.parallel')
     Run-NativeWindow -Executable $appLinks[0]
     Run-NativeWindow -Warm -Executable $appLinks[1]
     $report.checks.msiVersionedShortcuts = 'passed; native launches checked from Desktop and Start Menu shortcuts'
@@ -256,7 +256,7 @@ try {
     if ($threats.Count) { throw "Defender recorded detections: $(($threats | ForEach-Object ThreatName) -join ', ')" }
     $report.verdict = 'All specified checks passed in this environment. This does not clear the reported 5.1 detection or guarantee identical results on another device.'
     $report.completedUtc = [DateTime]::UtcNow.ToString('o')
-    $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $root 'dist\Parallel-5.4.31-Verification.json') -Encoding utf8NoBOM
+    $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $root 'dist\Parallel-5.4.32-Verification.json') -Encoding utf8NoBOM
 } catch {
     foreach ($logName in @('parallel-previous-install.log', 'parallel-install.log')) {
         $msiLog = Join-Path $env:RUNNER_TEMP $logName
