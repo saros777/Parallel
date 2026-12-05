@@ -12,7 +12,7 @@ async function capturePrintCanvas(node,{className='pdf-capture',scale=3,copyClas
  }
  finally{capture.remove()}
 }
-function scheduleExportName(view,date){return `Расписание ${view==='teachers'?'Учителя':'Классы'} ${date}`}
+function scheduleExportName(view,date){return `Расписание ${view==='teachers'?'Учителя':'Классы'} ${PrintTools.fileDate(date)}`}
 async function createScheduleJPEG(preview,date,view,limit=12000,pixelLimit=32e6){
  // Keep a whole multi-sheet schedule within common browser and viewer canvas limits.
  const scale=({width,height})=>Math.min(3,Math.min(8192,limit)/width,limit/height,Math.sqrt(pixelLimit/(width*height)));
@@ -26,7 +26,7 @@ showPrint=function(options){
  let prefs=PrintTools.preferences(settings.printLayout?.schema===2?settings.printLayout:PrintTools.defaults),drawTimer,allFit=false,exporting=false;
  if(initialView==='teachers'||initialView==='classes')prefs.view=initialView;
  const native=window.DESKTOP?.native?window.go?.main?.DesktopBridge:null;
- const printVersion=window.DESKTOP?.version||'5.4.36';
+ const printVersion=window.DESKTOP?.version||'5.4.37';
  const shareMax=typeof native?.SendMAXSchedule==='function';
  const shareWeb=typeof native?.OpenChatPhoto==='function'&&typeof native?.ValidateChatDestination==='function';
  const sendMAXWeb=typeof native?.SendMAXWebPhoto==='function';

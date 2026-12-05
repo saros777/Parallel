@@ -53,7 +53,8 @@
   return rows.map((lesson,start)=>({lesson,lane:null,lanes:Math.max(1,rows.length),start,span:1}));
  }
  const dateLabel=date=>date.slice(8,10)+'.'+date.slice(5,7)+'.'+date.slice(2,4);
+ const fileDate=date=>date.split('-').reverse().join('-');
  const scheduleTitle=(view,date)=>'Расписание '+(view==='teachers'?'Учителя ':'')+dateLabel(date);
- const api={defaults,presets,roomNumber,preferences,groupLabel,slotParts,dateLabel,scheduleTitle};
+ const api={defaults,presets,roomNumber,preferences,groupLabel,slotParts,dateLabel,fileDate,scheduleTitle};
  if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.PrintTools=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

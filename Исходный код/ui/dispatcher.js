@@ -43,7 +43,7 @@ async function persist(){
  if((saveAgain||dirty)&&!saveError){saveAgain=false;clearTimeout(saveTimer);saveTimer=setTimeout(persist,300)}
 }
 save=function(){
- db.preferences=settings;download('Расписание_'+date+'_резервная-копия.json',JSON.stringify(db,null,2));
+ db.preferences=settings;download('Расписание_'+PrintTools.fileDate(date)+'_резервная-копия.json',JSON.stringify(db,null,2));
  message('Резервная копия подготовлена к скачиванию. Рабочая база сохраняется автоматически.');
  if(connected&&dirty)persist();
 };
@@ -218,34 +218,48 @@ showPrint=function(){
 };
 function showAbsence(){
  const targets={
-  teachers:{key:'teacherId',label:'Учителя',records:db.teachers,selected:coverTeacher,
+  teachers:{key:'teacherId',label:'Учителя',choose:'Выбрать учителей',records:db.teachers,selected:coverTeacher,
    reasons:`<optgroup label="Больничный"><option>Больничный</option></optgroup>
     <optgroup label="Перестановки"><option>Отгул</option></optgroup>
     <optgroup label="Снятие"><option>Мероприятие</option><option>Поручение</option><option>Командировка</option><option>Другое</option></optgroup>`},
-  classes:{key:'classId',label:'Классы',records:db.classes,selected:coverClass,
+  classes:{key:'classId',label:'Классы',choose:'Выбрать классы',records:db.classes,selected:coverClass,
    reasons:'<option>Отсутствие</option><option>Мероприятие</option><option>Экскурсия</option><option>Карантин</option><option>Другое</option>'}
  };
  const kinds=Object.keys(targets),initial=coverClass&&!coverTeacher?'classes':'teachers';
  const lists=kinds.map(kind=>{
   const target=targets[kind];
   const records=[...target.records].sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));
-  return `<fieldset class="absence-choices" data-absence-choices="${kind}" ${kind===initial?'':'hidden'}>
-   <legend>${target.label}</legend><div class="absence-choice-list">${records.map(x=>
-    `<label class="absence-choice"><input type="checkbox" value="${h(x.id)}" ${x.id===target.selected?'checked':''}>${h(x.name)}</label>`).join('')||'<p>Список пуст</p>'}</div>
-  </fieldset>`;
+  return `<div class="absence-choice-list" data-absence-choices="${kind}" role="group" aria-label="${target.label}" ${kind===initial?'':'hidden'}>${records.map(x=>
+   `<label class="absence-choice" title="${h(x.name)}"><input type="checkbox" value="${h(x.id)}" ${x.id===target.selected?'checked':''}><span>${h(x.name)}</span></label>`).join('')}</div>`;
  }).join('');
- dialog('Добавить отсутствие',`<div class="form-grid">
-  <label class="field">Кого отметить<select id="absence-kind">${kinds.map(kind=>`<option value="${kind}" ${kind===initial?'selected':''}>${targets[kind].label}</option>`).join('')}</select></label>
-  <label class="field">Поиск по списку<input type="search" id="absence-search"></label>
-  <div class="full">${lists}</div>
-  <label class="field">С даты<input type="date" id="absence-start" value="${date}"></label>
-  <label class="field">По дату включительно<input type="date" id="absence-end" value="${date}"></label>
-  <label class="field">С урока<input type="number" id="absence-from" min="1" max="20" value="1"></label>
-  <label class="field">По урок включительно<input type="number" id="absence-to" min="1" max="20" value="8"></label>
-  <label class="field full">Причина<select id="absence-reason">${targets[initial].reasons}</select></label>
-  <label class="field full">Основание / примечание<input id="absence-note" type="text"></label>
-  </div><p class="hint">Номера уроков применяются к каждому дню диапазона. Можно отметить несколько учителей или классов за один раз.</p>
-  <p id="absence-error" role="alert" hidden></p>`,[{text:'Добавить и подобрать замены',class:'primary',action:()=>{
+ dialog('Добавить отсутствие',`<div class="absence-form">
+  <div class="absence-target">
+   <label class="field">Кого отметить<select id="absence-kind">${kinds.map(kind=>`<option value="${kind}" ${kind===initial?'selected':''}>${targets[kind].label}</option>`).join('')}</select></label>
+   <button type="button" id="absence-picker-toggle" popovertarget="absence-picker"><span></span><span aria-hidden="true">▾</span></button>
+   <div id="absence-picker" popover="auto" role="dialog" aria-label="${targets[initial].label}">
+    <div class="absence-picker-toolbar">
+     <input type="search" id="absence-search" placeholder="Поиск по списку" aria-label="Поиск по списку" autofocus>
+     <button type="button" popovertarget="absence-picker" popovertargetaction="hide">Готово</button>
+    </div>
+    ${lists}
+    <p id="absence-no-results" hidden>Ничего не найдено</p>
+    <div id="absence-pages" hidden>
+     <button type="button" id="absence-prev">Назад</button>
+     <span id="absence-page" aria-live="polite"></span>
+     <button type="button" id="absence-next">Далее</button>
+    </div>
+   </div>
+  </div>
+  <div class="absence-settings">
+   <label class="field">С даты<input type="date" id="absence-start" value="${date}"></label>
+   <label class="field">По дату включительно<input type="date" id="absence-end" value="${date}"></label>
+   <label class="field">С урока<input type="number" id="absence-from" min="1" max="20" value="1"></label>
+   <label class="field">По урок включительно<input type="number" id="absence-to" min="1" max="20" value="8"></label>
+   <label class="field absence-wide">Причина<select id="absence-reason">${targets[initial].reasons}</select></label>
+   <label class="field absence-wide">Основание / примечание<input id="absence-note" type="text"></label>
+   <p class="hint absence-wide">Номера уроков применяются к каждому дню диапазона.</p>
+  </div>
+  </div><p id="absence-error" role="alert" hidden></p>`,[{text:'Добавить и подобрать замены',class:'primary',action:()=>{
   const kind=$('#absence-kind').value,{key}=targets[kind];
   const ids=$$(`[data-absence-choices="${kind}"] input:checked`).map(input=>input.value);
   const startDate=$('#absence-start').value,endDate=$('#absence-end').value;
@@ -268,15 +282,61 @@ function showAbsence(){
   }else render();
  }}]);
  const kind=$('#absence-kind'),searchBox=$('#absence-search');
- function filterChoices(){
-  const query=searchBox.value.trim().toLocaleLowerCase('ru');
-  $$('[data-absence-choices]').forEach(list=>{
-   list.hidden=list.dataset.absenceChoices!==kind.value;
-   list.querySelectorAll('.absence-choice').forEach(label=>label.hidden=!label.textContent.toLocaleLowerCase('ru').includes(query));
-  });
+ const picker=$('#absence-picker'),toggle=$('#absence-picker-toggle');
+ const pages=$('#absence-pages'),previous=$('#absence-prev'),next=$('#absence-next');
+ const listsByKind=Object.fromEntries(kinds.map(key=>[key,$(`[data-absence-choices="${key}"]`)]));
+ let page=0;
+ function updateSelection(){
+  const target=targets[kind.value];
+  const checked=[...listsByKind[kind.value].querySelectorAll('input:checked')];
+  const names=checked.map(input=>input.closest('label').textContent.trim());
+  toggle.firstElementChild.textContent=names.length===1?names[0]:names.length?`${target.label} · выбрано ${names.length}`:target.choose;
+  toggle.title=names.join(', ');
  }
- kind.onchange=()=>{searchBox.value='';$('#absence-reason').innerHTML=targets[kind.value].reasons;filterChoices()};
- searchBox.oninput=filterChoices;
+ function updatePicker(){
+  if(!picker.matches(':popover-open'))return;
+  const teacherList=kind.value==='teachers',list=listsByKind[kind.value];
+  const width=Math.min(teacherList?960:460,innerWidth-24);
+  const columns=Math.max(1,Math.floor((width-26)/(teacherList?220:72)));
+  const pageSize=columns*Math.max(1,Math.floor((innerHeight-124)/32));
+  const query=searchBox.value.trim().toLocaleLowerCase('ru');
+  const choices=[...list.querySelectorAll('.absence-choice')];
+  const found=choices.filter(label=>label.textContent.toLocaleLowerCase('ru').includes(query));
+  const pageCount=Math.max(1,Math.ceil(found.length/pageSize));
+  page=Math.min(page,pageCount-1);
+  const shown=new Set(found.slice(page*pageSize,(page+1)*pageSize));
+  choices.forEach(choice=>choice.hidden=!shown.has(choice));
+  picker.style.width=width+'px';
+  picker.style.setProperty('--absence-columns',columns);
+  $('#absence-no-results').hidden=!!found.length;
+  pages.hidden=pageCount<=1;
+  previous.disabled=page===0;next.disabled=page===pageCount-1;
+  $('#absence-page').textContent=`${page+1} / ${pageCount}`;
+  const anchor=toggle.getBoundingClientRect(),height=picker.offsetHeight;
+  const top=anchor.bottom+6+height<=innerHeight-12?anchor.bottom+6:
+   anchor.top-6-height>=12?anchor.top-6-height:innerHeight-height-12;
+  picker.style.left=Math.max(12,Math.min(anchor.left,innerWidth-width-12))+'px';
+  picker.style.top=Math.max(12,top)+'px';
+ }
+ kind.onchange=()=>{
+  picker.hidePopover();
+  searchBox.value='';page=0;
+  for(const key of kinds)listsByKind[key].hidden=key!==kind.value;
+  picker.setAttribute('aria-label',targets[kind.value].label);
+  $('#absence-reason').innerHTML=targets[kind.value].reasons;
+  updateSelection();
+ };
+ picker.onchange=updateSelection;
+ picker.ontoggle=event=>{if(event.newState==='open')updatePicker()};
+ searchBox.oninput=()=>{page=0;updatePicker()};
+ previous.onclick=()=>{page--;updatePicker()};
+ next.onclick=()=>{page++;updatePicker()};
+ window.addEventListener('resize',updatePicker);
+ $('#dialog').addEventListener('close',()=>{
+  if(picker.matches(':popover-open'))picker.hidePopover();
+  window.removeEventListener('resize',updatePicker);
+ },{once:true});
+ updateSelection();
 }
 showRebuild=function(){
  dialog('Пересчет дня · '+fmt(date),`<p>Рассчитать замены отсутствующих учителей и заполнить освободившиеся окна для ${selected().length} выбранных классов.</p><div class="optimizer-options"><label class="checkbox-line"><input id="opt-related" type="checkbox" checked>Учитывать преподавателей смежных предметов</label><label class="checkbox-line"><input id="opt-cancel" type="checkbox">Отменять без замены, если подходящего учителя нет</label><label class="checkbox-line"><input id="opt-compact" type="checkbox" checked>Уплотнить день: перенести поздние уроки в окна</label><label class="checkbox-line"><input id="opt-pull" type="checkbox">При необходимости брать последний урок следующих дней этой недели</label></div><p class="hint">Сначала преподаватели этого предмета, затем смежного. Занятые и отсутствующие исключаются. Подгруппы и спарки переносятся блоком, закрепленные уроки сохраняются. Урок со следующего дня переносится только с края расписания, поэтому нового окна в будущем дне не возникает. Перед применением показывается весь список изменений.</p>`,[{text:'Рассчитать предложения',class:'primary',action:()=>{

@@ -45,7 +45,7 @@ const destination={
  max:{url:'https://web.max.ru/',title:'Чат школы'},
  telegram:{url:'https://web.telegram.org/k/#-100837',title:'Расписание'},
 };
-const name='Расписание Классы 2026-11-17.jpg';
+const name='Расписание Классы 17-11-2026.jpg';
 const isYandex=process.env.PARALLEL_TEST_BROWSER==='yandex';
 
 async function launchYandex(dir,extension){
