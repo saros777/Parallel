@@ -160,8 +160,7 @@ func (b *DesktopBridge) openChatPhoto(service, address, title, view, date, data 
 		return "", err
 	}
 	viewLabel := map[string]string{"classes": "Классы", "teachers": "Учителя"}[view]
-	day, dateErr := time.Parse("2006-01-02", date)
-	if viewLabel == "" || dateErr != nil {
+	if viewLabel == "" || !validDate(date) {
 		return "", errors.New("выберите дату и вид расписания")
 	}
 	raw, err := decodeChatPhoto(data)
@@ -175,7 +174,7 @@ func (b *DesktopBridge) openChatPhoto(service, address, title, view, date, data 
 	if clipboard {
 		return copyChatPhoto(raw, draft.URL, open, copyImage)
 	}
-	draft.Name = "Расписание " + viewLabel + " " + day.Format("02-01-2006") + ".jpg"
+	draft.Name = "Расписание " + viewLabel + " " + date + ".jpg"
 	draft.Data = data
 	draft.Send = send
 	if send {
