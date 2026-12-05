@@ -126,7 +126,7 @@ function studioDiscardReserveLessons(lessons,editDate){
  studioCancel();
  // Keep deletion outside the edit history, including earlier parking entries.
  db.discardedReserveIds=StudioReserve.discardedIds(db,lessons);
- studioRedo=[];
+ studioRedo=studioRedo.filter(entry=>entry.scope!==studioHistoryScope());
  studioLastEditDate=editDate;studioLastEditPeriod='weeks';
  dirty=true;render();message('Удалено из правого резерва: '+lessons.length+'.');
 }

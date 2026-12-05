@@ -52,7 +52,9 @@
   data.courses=(data.courses||[]).filter(keep);data.groups=(data.groups||[]).filter(keep);data.teacherSubjects=(data.teacherSubjects||[]).filter(keep);
   for(const key of Object.keys(data.overrides||{}))if(removedLessonIds.has(key)||!keep(data.overrides[key]))delete data.overrides[key];
   const nextLabels={};for(const subject of subjects)nextLabels[subject.id]=abbreviation(subject.name,labels[subject.id]||subject.abbreviation);data.preferences.labels=nextLabels;
-  data.preferences.studioDisplay={...data.preferences.studioDisplay,abbreviate:true};data.preferences.compactDisplay={...data.preferences.compactDisplay,abbreviate:true};data.preferences.printLayout={...data.preferences.printLayout,abbreviate:true};
+  data.preferences.studioDisplay={...data.preferences.studioDisplay,abbreviate:true};data.preferences.compactDisplay={...data.preferences.compactDisplay,abbreviate:true};if(data.preferences.printLayout?.schema===3){
+   for(const layout of Object.values(data.preferences.printLayout.layouts||{}))if(layout)layout.abbreviate=true;
+  }else data.preferences.printLayout={...data.preferences.printLayout,abbreviate:true};
   data.teacherSubjects=[...new Map((data.teacherSubjects||[]).map(x=>[String(x.teacherId)+'|'+id(x.subjectId),{...x,subjectId:id(x.subjectId)}])).values()];
   data.subjects=subjects;data.meta.subjectCatalogRevision=revision;
   if(merged||deleted)data.history=[];

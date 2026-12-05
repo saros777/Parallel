@@ -23,10 +23,11 @@ async function createScheduleJPEG(preview,date,view,limit=12000,pixelLimit=32e6)
 showPrint=function(options){
  const {date:initialDate,base=false}=options||{};
  const initialView=typeof options==='string'?options:null;
- let prefs=PrintTools.preferences(settings.printLayout?.schema===2?settings.printLayout:PrintTools.defaults),drawTimer,allFit=false,exporting=false;
- if(initialView==='teachers'||initialView==='classes')prefs.view=initialView;
+ const savedLayouts=PrintTools.layouts(settings.printLayout);
+ const drafts={...savedLayouts.layouts};
+ let prefs={...drafts[initialView==='teachers'||initialView==='classes'?initialView:savedLayouts.view]},drawTimer,allFit=false,exporting=false;
  const native=window.DESKTOP?.native?window.go?.main?.DesktopBridge:null;
- const printVersion=window.DESKTOP?.version||'5.4.37';
+ const printVersion=window.DESKTOP?.version||'5.4.38';
  const shareMax=typeof native?.SendMAXSchedule==='function';
  const shareWeb=typeof native?.OpenChatPhoto==='function'&&typeof native?.ValidateChatDestination==='function';
  const sendMAXWeb=typeof native?.SendMAXWebPhoto==='function';
@@ -94,7 +95,7 @@ showPrint=function(options){
  </div><div class="print-zoom-controls" role="group" aria-label="Масштаб предпросмотра">
  <button type="button" id="print-zoom-out" aria-label="Уменьшить масштаб">−</button><span id="print-zoom-level" aria-live="polite">100%</span><button type="button" id="print-zoom-in" aria-label="Увеличить масштаб">+</button><button type="button" id="print-zoom-fit" title="Показать лист целиком">Вписать</button>
  </div></div></div><div class="print-preview-stage" role="group" aria-label="Лист предпросмотра"><div id="paper-preview"></div></div></div></div>`,[
- {text:'Сохранить настройки',action:()=>{readControls();store();$('#dialog').close()}},
+ {text:'Сохранить настройки',action:()=>{readControls();store();settingsStatus.textContent='Настройки сохранены'}},
  {text:'Печать',action:()=>{
   readControls();draw();if(!classes.length||!allFit)return;store();
   $('#print-root').innerHTML=$('#paper-preview').innerHTML;
@@ -110,7 +111,9 @@ showPrint=function(options){
  })},
  ...shareWeb?[{text:'Скопировать фото и открыть чат',action:()=>openWebPhoto(true)}]:[]
  ]);
- const modal=$('#dialog');
+ const modal=$('#dialog'),settingsStatus=document.createElement('span');
+ settingsStatus.className='print-settings-status';settingsStatus.setAttribute('role','status');
+ modal.querySelector('.dialog-footer').prepend(settingsStatus);
  const preview=$('#paper-preview'),stage=$('.print-preview-stage'),pageControls=$('.print-page-controls');
  const workbench=$('.print-workbench'),previewWrap=$('.print-preview-wrap'),previewLabel=$('.print-preview-label');
  const previousPage=$('#print-prev-page'),nextPage=$('#print-next-page'),pageNumber=$('#print-page-number');
@@ -278,12 +281,14 @@ showPrint=function(options){
   }
  }
  function store(layout=prefs){
-  if(JSON.stringify(settings.printLayout)===JSON.stringify(layout))return;
-  settings.printLayout={...layout};dirty=true;render();
+  const saved=PrintTools.layouts(settings.printLayout);
+  saved.view=layout.view;saved.layouts[layout.view]={...layout};
+  if(JSON.stringify(settings.printLayout)===JSON.stringify(saved))return;
+  settings.printLayout=saved;dirty=true;render();
  }
  function readControls(){
   if($('#print-date').value&&$('#print-date').value!==printDate){printDate=$('#print-date').value;previewPage=0}
-  prefs=PrintTools.preferences({...prefs,view:$('#print-view').value,scope:$('#print-scope').value,orientation:$('#paper-orientation').value,margin:$('#paper-margin').valueAsNumber,font:$('#paper-font').valueAsNumber,fit:$('#paper-fit').checked,...Object.fromEntries($$('[data-print-field]').map(x=>[x.dataset.printField,x.checked]))});
+  prefs=PrintTools.preferences({...prefs,scope:$('#print-scope').value,orientation:$('#paper-orientation').value,margin:$('#paper-margin').valueAsNumber,font:$('#paper-font').valueAsNumber,fit:$('#paper-fit').checked,...Object.fromEntries($$('[data-print-field]').map(x=>[x.dataset.printField,x.checked]))});
   $$('[data-print-field]').forEach(x=>x.checked=prefs[x.dataset.printField]);
  }
  function syncControls(){
@@ -402,8 +407,16 @@ showPrint=function(options){
   $('#print-fit-status').classList.toggle('print-warning',!allFit);
   updateActions();
  }
- $$('#print-date,#print-view,#print-scope,#paper-orientation,#paper-margin,#paper-font,#paper-fit,[data-print-field]').forEach(x=>x.oninput=()=>{if(x.id!=='print-date')prefs.preset='custom';if(x.id==='print-view'||x.id==='print-scope')previewPage=0;readControls();syncControls();clearTimeout(drawTimer);drawTimer=setTimeout(draw,80)});
- $$('[data-print-preset]').forEach(b=>b.onclick=()=>{previewPage=0;prefs={...PrintTools.presets[b.dataset.printPreset],view:prefs.view};syncControls();draw()});
- $('#paper-reset').onclick=()=>{previewPage=0;prefs={...PrintTools.defaults};syncControls();draw()};
+ $('#print-view').oninput=e=>{
+  readControls();drafts[prefs.view]={...prefs};prefs={...drafts[e.target.value]};previewPage=0;
+  settingsStatus.textContent='';clearTimeout(drawTimer);syncControls();draw();
+ };
+ $$('#print-date,#print-scope,#paper-orientation,#paper-margin,#paper-font,#paper-fit,[data-print-field]').forEach(x=>x.oninput=()=>{
+  if(x.id!=='print-date'){prefs.preset='custom';settingsStatus.textContent=''}
+  if(x.id==='print-scope')previewPage=0;
+  readControls();syncControls();clearTimeout(drawTimer);drawTimer=setTimeout(draw,80);
+ });
+ $$('[data-print-preset]').forEach(b=>b.onclick=()=>{previewPage=0;settingsStatus.textContent='';prefs={...PrintTools.presets[b.dataset.printPreset],view:prefs.view};syncControls();draw()});
+ $('#paper-reset').onclick=()=>{previewPage=0;settingsStatus.textContent='';prefs={...PrintTools.defaults,view:prefs.view};syncControls();draw()};
  syncControls();draw();document.fonts.ready.then(()=>{if(preview.isConnected&&modal.open&&!exporting)draw()});
 };

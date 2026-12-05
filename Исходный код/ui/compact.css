@@ -115,3 +115,6 @@ dialog.print-dialog{width:min(1160px,96vw);max-width:96vw;height:90vh;overflow:h
 @media(max-width:700px){.room-directory td{font-size:12px;padding:4px}.room-directory select{min-width:115px}}
 @media(max-width:500px){.profile-editor label{grid-template-columns:24px 20px 1fr}.profile-editor label small{grid-column:3}}
 .print-web-chat .field{margin:6px 0}.print-web-chat input,.print-web-chat select{width:100%;font-size:11px}.print-web-chat [role=status]{margin:4px 0;font-size:12px}.print-web-chat small{display:block;margin-top:6px;color:var(--muted);line-height:1.4}
+
+.print-settings-status{align-self:center;margin-right:auto;color:var(--muted);font-size:12px}
+.print-settings-status:empty{display:none}

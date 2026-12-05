@@ -32,3 +32,21 @@ function fixture(){return {meta:{schemaVersion:'1.0',school:'Тест',academicY
  const n=P.newProject(d,'План','2026-2027',true);assert.equal(n.courses.length,d.courses.filter(c=>c.teacherId&&c.weeklyHours>0).length);assert(n.courses.every(c=>c.weeklyHours>0));
 }
 console.log('Projects: paired workload, fractional weeks, stable linked IDs, compact undo, non-mutating import preview, original workload round trip and range/full equivalence passed');
+
+// Selective history restores the edited fields and keeps later independent changes.
+const movedRow={id:'lesson',slot:1,roomId:'r1',roomMode:'auto'};
+const changedSlot={...movedRow,slot:2};
+const beforeMove={baseSchedule:{week:'2026-09-07',lessons:[movedRow]},overrides:{}};
+const afterMove={baseSchedule:{week:'2026-09-07',lessons:[changedSlot]},overrides:{lesson:{slot:2}}};
+const move=P.historyEntry('Перенос',beforeMove,afterMove);
+const laterRoom={baseSchedule:{week:'2026-09-07',lessons:[{...changedSlot,roomId:'r2',roomMode:'manual'}]},overrides:{lesson:{slot:2,roomId:'r2',roomMode:'manual'}}};
+const reverted=P.historyState(laterRoom,move);
+assert.equal(reverted.baseSchedule.lessons[0].slot,1);
+assert.equal(reverted.baseSchedule.lessons[0].roomId,'r2');
+assert.deepEqual(reverted.overrides.lesson,{roomId:'r2',roomMode:'manual'});
+assert.deepEqual(P.historyState(reverted,move,'after'),laterRoom);
+assert.equal(P.historyState({...laterRoom,overrides:{lesson:{slot:4,roomId:'r2'}}},move),null);
+const retention=P.historyEntry('Настройки кабинета',{preferences:{roomPolicy:{enabled:false}}},{preferences:{roomPolicy:{enabled:true}}});
+assert.deepEqual(P.historyState({preferences:{roomPolicy:{enabled:true},printLayout:{schema:3}}},retention).preferences,{roomPolicy:{enabled:false},printLayout:{schema:3}});
+const added=P.historyEntry('Добавлен урок',{extraLessons:[]},{extraLessons:[movedRow]});
+assert.equal(P.historyState({extraLessons:[movedRow],overrides:{lesson:{roomId:'r2'}}},added),null);

@@ -54,7 +54,7 @@ function saveRoomChange(old,after){
   $('#dialog').close();
   transact((forced?'Принудительно: ':'')+'кабинет урока '+lookup('classes',old.classId)?.name,()=>{
    db.overrides[old.id]={...db.overrides[old.id],roomId:next.roomId,roomMode:next.roomMode,roomForced:!!forced};
-  });
+  },studioHistoryScope(true));
  };
  if(!warnings.length){commit(false);return}
  dialog('Сохранить кабинет с предупреждением?',`<p>${h(lookup('classes',old.classId)?.name)} · ${fmt(old.date)} · урок ${old.slot}<br>Кабинет: <strong>${h(next.roomId?RoomAllocator.number(roomName(next.roomId)):'не указан')}</strong></p>

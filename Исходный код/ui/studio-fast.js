@@ -53,7 +53,7 @@ function studioUpdateExisting(paint){
   });
  }
  $$('.studio-matrix tfoot td').forEach((td,i)=>{const d=studioDates[Math.floor(i/studioSlots)],slot=i%studioSlots+1,free=studioFreeRooms(paint.roomRows||paint.rows,d,slot);td.textContent=free.text;td.title=free.title});
- $('#studio-undo').disabled=!db.history.length;$('#studio-redo').disabled=!studioRedo.length;
+ $('#studio-undo').disabled=studioHistoryIndex(db.history)<0;$('#studio-redo').disabled=studioHistoryIndex(studioRedo)<0;
  if($('#date'))$('#date').value=date;
  studioBindTrayFilters();
  bindCards();studioFit();return true;

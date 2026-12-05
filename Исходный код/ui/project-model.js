@@ -56,29 +56,114 @@
   if(copyDirectories&&source){for(const k of ['classes','teachers','subjects','rooms','groups','calls','teacherSubjects'])out[k]=clone(source[k]||[]);out.preferences=clone(source.preferences||{});for(const c of source.courses||[])if(c.teacherId&&c.weeklyHours>0)upsertCourse(out,{...clone(c),id:uid('course'),weeklyCount:courseCount(c),startDate:shift(c.startDate),endDate:shift(c.endDate),term:academicYear})}
   return out;
  }
+ function rowChanges(key,before,after){
+  const index=rows=>new Map(rows.map((row,i)=>[row.id,{row,i}]));
+  const a=index(before),b=index(after);
+  return [...new Set([...a.keys(),...b.keys()])].flatMap(id=>{
+   const left=a.get(id),right=b.get(id);
+   return equal(left?.row,right?.row)?[]:[{key,id,before:left?.row??null,after:right?.row??null,beforeIndex:left?.i,afterIndex:right?.i}];
+  });
+ }
  function historyEntry(label,before,after){
   const values={},changes=[];
   for(const key of Object.keys(before)){
    const a=before[key],b=after[key];if(equal(a,b))continue;
-   if(key==='baseSchedule'&&a&&b){if(a.week!==b.week)values.baseWeek={before:a.week,after:b.week};diffArray('baseSchedule.lessons',a.lessons,b.lessons);continue}
-   if(Array.isArray(a)&&Array.isArray(b)&&[...a,...b].every(x=>x?.id)){diffArray(key,a,b);continue}
+   if(key==='baseSchedule'&&a&&b){if(a.week!==b.week)values.baseWeek={before:a.week,after:b.week};changes.push(...rowChanges('baseSchedule.lessons',a.lessons,b.lessons));continue}
+   if(Array.isArray(a)&&Array.isArray(b)&&[...a,...b].every(x=>x?.id)){changes.push(...rowChanges(key,a,b));continue}
    if(key==='overrides'){for(const id of new Set([...Object.keys(a||{}),...Object.keys(b||{})]))if(!equal(a?.[id],b?.[id]))changes.push({key,id,before:a?.[id]??null,after:b?.[id]??null});continue}
    values[key]={before:a,after:b};
   }
-  function diffArray(key,a,b){const am=new Map(a.map((x,i)=>[x.id,{x,i}])),bm=new Map(b.map((x,i)=>[x.id,{x,i}]));for(const id of new Set([...am.keys(),...bm.keys()]))if(!equal(am.get(id)?.x,bm.get(id)?.x))changes.push({key,id,before:am.get(id)?.x??null,after:bm.get(id)?.x??null,beforeIndex:am.get(id)?.i,afterIndex:bm.get(id)?.i})}
   if(!changes.length&&!Object.keys(values).length)return null;
   return {id:uid('history'),at:new Date().toISOString(),label,format:2,changes,values};
  }
  function restoreHistory(db,entry,side='before'){
-  if(entry.format!==2){Object.assign(db,clone(entry[side]));return}
-  for(const [key,value]of Object.entries(entry.values||{})){if(key==='baseWeek')db.baseSchedule.week=value[side];else db[key]=clone(value[side])}
-  const groups=new Map();for(const c of entry.changes||[]){if(!groups.has(c.key))groups.set(c.key,[]);groups.get(c.key).push(c)}
-  for(const [key,cs]of groups){
-   if(key==='overrides'){for(const c of cs){if(c[side]===null)delete db.overrides[c.id];else db.overrides[c.id]=clone(c[side])}continue}
-   const target=key==='baseSchedule.lessons'?db.baseSchedule.lessons:db[key],ids=new Set(cs.map(c=>c.id)),rows=target.filter(x=>!ids.has(x.id));
-   for(const c of cs.filter(c=>c[side]!==null).sort((a,b)=>(a[side+'Index']??1e9)-(b[side+'Index']??1e9)))rows.splice(Math.min(c[side+'Index']??rows.length,rows.length),0,clone(c[side]));
-   if(key==='baseSchedule.lessons')db.baseSchedule.lessons=rows;else db[key]=rows;
+  const next=historyState(db,entry,side);
+  if(!next)return false;
+  Object.assign(db,next);
+  return true;
+ }
+ // Compare the fields this action changed with the current values before
+ // committing the entire action. Edits to other fields remain in place.
+ function historyState(db,entry,side='before'){
+  const opposite=side==='before'?'after':'before',conflict=Symbol('history conflict');
+  const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+  function merge(current,from,to){
+   if(equal(from,to))return current;
+   if(equal(current,from)||equal(current,to))return clone(to);
+   if(object(current)&&[from,to].every(x=>x===undefined||object(x))){
+    const fields=new Map(Object.entries(current));
+    for(const key of new Set([...Object.keys(from||{}),...Object.keys(to||{})])){
+     const value=merge(fields.get(key),from?.[key],to?.[key]);
+     if(value===undefined)fields.delete(key);else fields.set(key,value);
+    }
+    return fields.size||to!==undefined?Object.fromEntries(fields):undefined;
+   }
+   throw conflict;
   }
+  function mergeRows(rows,changes){
+   if(!Array.isArray(rows))throw conflict;
+   const byId=new Map(rows.map(row=>[row.id,row])),insert=[];
+   for(const change of changes){
+    const row=merge(byId.get(change.id)??null,change[opposite],change[side]);
+    if(row===null)byId.delete(change.id);
+    else if(byId.has(change.id))byId.set(change.id,row);
+    else insert.push({row,index:change[side+'Index']});
+   }
+   const next=[...byId.values()];
+   for(const {row,index} of insert.sort((a,b)=>(a.index??Infinity)-(b.index??Infinity)))next.splice(Math.min(index??next.length,next.length),0,row);
+   return next;
+  }
+  const state={...db},patch=entry.format===2?entry:entry.before&&entry.after?historyEntry(entry.label,entry.before,entry.after):null;
+  if(!patch)return entry.before&&entry.after?state:null;
+  try{
+   for(const [key,pair] of Object.entries(patch.values||{})){
+    if(key==='baseWeek'){
+     if(!state.baseSchedule)throw conflict;
+     state.baseSchedule={...state.baseSchedule,week:merge(state.baseSchedule.week,pair[opposite],pair[side])};
+    }else if(key==='baseSchedule'&&(pair.before==null||pair.after==null)&&!equal(state.baseSchedule,pair[opposite])){
+     const source={...db,baseSchedule:null},implicit={week:SM.anchor(source),lessons:SM.template(source)};
+     const from=pair[opposite]||implicit,to=pair[side]||implicit,current=state.baseSchedule||implicit;
+     const week=merge(current.week,from.week,to.week);
+     const lessons=mergeRows(current.lessons,rowChanges('baseSchedule.lessons',from.lessons,to.lessons));
+     state.baseSchedule=pair[side]===null&&equal({week,lessons},implicit)?null:{...current,week,lessons};
+    }else state[key]=merge(state[key],pair[opposite],pair[side]);
+   }
+   const groups=new Map();
+   for(const change of patch.changes||[]){
+    if(!groups.has(change.key))groups.set(change.key,[]);
+    groups.get(change.key).push(change);
+   }
+   for(const [key,changes] of groups){
+    if(key==='overrides'){
+     const overrides=new Map(Object.entries(state.overrides||{}));
+     for(const change of changes){
+      const value=merge(overrides.get(change.id),change[opposite]??undefined,change[side]??undefined);
+      if(value===undefined)overrides.delete(change.id);else overrides.set(change.id,value);
+     }
+     state.overrides=Object.fromEntries(overrides);
+    }else if(key==='baseSchedule.lessons'){
+     if(!state.baseSchedule)throw conflict;
+     state.baseSchedule={...state.baseSchedule,lessons:mergeRows(state.baseSchedule.lessons,changes)};
+    }else state[key]=mergeRows(state[key],changes);
+   }
+   // A later dated assignment can depend on a card created by this action.
+   // Do not remove the source card while its dated exceptions still refer to it.
+   const removedIds=(before=[],after=[])=>{
+    const ids=new Set(after.map(row=>row.id));
+    return before.filter(row=>!ids.has(row.id)).map(row=>row.id);
+   };
+   const removed=new Set([
+    ...(state.extraLessons!==db.extraLessons?removedIds(db.extraLessons,state.extraLessons):[]),
+    ...(state.baseSchedule!==db.baseSchedule?removedIds(db.baseSchedule?.lessons,state.baseSchedule?.lessons):[])
+   ]);
+   if(removed.size){
+    const originals=new Set((db.lessons||[]).map(row=>row.id));
+    for(const id of Object.keys(state.overrides||{})){
+     if(removed.has(id)&&!originals.has(id)||removed.has(id.replace(/@\d{4}-\d{2}-\d{2}$/,''))&&!originals.has(id))throw conflict;
+    }
+   }
+  }catch(error){if(error===conflict)return null;throw error}
+  return state;
  }
  const columns={
   classes:['ID','Класс','Количество','Классный руководитель','Кабинет'],teachers:['ID','ФИО','Сокращение','Цвет','Рабочие дни','Разрешённые уроки','Доступность по дням','Правило кабинета','Кабинеты по приоритету','Запрещённые кабинеты'],subjects:['ID','Предмет','Сокращение'],rooms:['ID','Кабинет','Вместимость','Учитель'],groups:['ID','Класс','Подгруппа','Предмет','Уровень','Сокращение'],courses:['ID','Учитель','Класс','Предмет','Подгруппа','Занятий в неделю','Длительность','Кабинет','Неделя чередования'],base:['ID','Класс','День','Урок','Предмет','Учитель','Кабинет','Подгруппа','В резерве','Чередование','Выбор кабинета'],dated:['ID','Класс','Дата','Урок','Предмет','Учитель','Кабинет','Подгруппа','В резерве','Чередование','Выбор кабинета']
@@ -158,6 +243,6 @@
   }catch(e){issues.push(pending.sheet+', строка '+pending.row+': '+e.message)}
   return {next,issues,counts,preview};
  }
- const api={names,columns,slots,weekday,availability,courseCount,workingCopy,upsertCourse,removeCourse,newProject,historyEntry,restoreHistory,exportBook,importPlan,short,fields};
+ const api={names,columns,slots,weekday,availability,courseCount,workingCopy,upsertCourse,removeCourse,newProject,historyEntry,restoreHistory,historyState,exportBook,importPlan,short,fields};
  root.ProjectModel=api;if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

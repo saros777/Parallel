@@ -217,6 +217,7 @@ showPrint=function(){
  }}]);
 };
 function showAbsence(){
+ const historyScope=studioHistoryScope();
  const targets={
   teachers:{key:'teacherId',label:'Учителя',choose:'Выбрать учителей',records:db.teachers,selected:coverTeacher,
    reasons:`<optgroup label="Больничный"><option>Больничный</option></optgroup>
@@ -278,7 +279,7 @@ function showAbsence(){
   coverClass=kind==='classes'&&ids.length===1?ids[0]:'';coverLesson=null;coverShow='pending';route='absences';
   if(entries.length){
    const label=entries.length===1?'Отсутствие: '+absenceName(entries[0]):`Отсутствие · ${targets[kind].label.toLowerCase()}: ${entries.length}`;
-   transact(label,()=>db.absences.push(...entries));
+   transact(label,()=>db.absences.push(...entries),historyScope);
   }else render();
  }}]);
  const kind=$('#absence-kind'),searchBox=$('#absence-search');

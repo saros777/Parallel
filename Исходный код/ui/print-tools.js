@@ -23,6 +23,14 @@
   if(!p.subject&&!p.room&&!p.teacher&&!p.group&&!(p.view==='teachers'&&p.className))p.subject=true;
   return p;
  }
+ function layouts(value){
+  const legacy=value?.schema===2?value:defaults;
+  const profiles=value?.schema===3?value.layouts:null;
+  const view=value?.view==='teachers'&&(value.schema===2||value.schema===3)?'teachers':'classes';
+  return {schema:3,view,layouts:Object.fromEntries(['classes','teachers'].map(key=>[
+   key,preferences({...((profiles?.[key])||legacy),view:key})
+  ]))};
+ }
  function groupLabel(name){
   return String(name||'').replace(/Социально[- ]гуманитарный/gi,'СГ').replace(/Химико[- ]биологический/gi,'ХБ')
    .replace(/Физико[- ]математический/gi,'ФМ').replace(/(?:первая|1[- ]?я)\s*подгруппа/gi,'1')
@@ -55,6 +63,6 @@
  const dateLabel=date=>date.slice(8,10)+'.'+date.slice(5,7)+'.'+date.slice(2,4);
  const fileDate=date=>date.split('-').reverse().join('-');
  const scheduleTitle=(view,date)=>'Расписание '+(view==='teachers'?'Учителя ':'')+dateLabel(date);
- const api={defaults,presets,roomNumber,preferences,groupLabel,slotParts,dateLabel,fileDate,scheduleTitle};
+ const api={defaults,presets,roomNumber,preferences,layouts,groupLabel,slotParts,dateLabel,fileDate,scheduleTitle};
  if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.PrintTools=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
