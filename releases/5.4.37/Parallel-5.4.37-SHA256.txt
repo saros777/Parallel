@@ -1,0 +1,6 @@
+3a79d9a8f9cb7e92206055ccacd647de6fa5bf3eba64064336bc0fd0f168034e  Parallel-5.4.37-Browser-Extension.zip
+30e1c3ac40c584483bf58a52e6bd5f692600ff21f55f62c39e4096b6ae00e3d6  Parallel-5.4.37-Portable.zip
+db8bad55bfabe0d0fd5a0ab63e6725e7982edba54ac4afa5ac678052f8b7c310  Parallel-5.4.37-School.parallel
+df7584ca532e854d584cc22cad02063af14d0cbbd35f62cfaa30aea45082fd2c  Parallel-5.4.37-Source.zip
+1963dd05889862d98c4571aaa906139f8aedabf9664aadb7237853e35d82769f  Parallel-5.4.37-Verification.json
+4663c06ea1e4a285bf13443184f81aae63087de67d0237dbe04db697fd2762e1  Parallel-5.4.37-x64.msi
