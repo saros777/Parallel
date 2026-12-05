@@ -23,8 +23,31 @@ const db={
  ]
 };
 const listed=scope=>Object.fromEntries(Reserve.rows(db,scope,day).map(l=>[l.id,Reserve.category(l,db)]));
-assert.deepEqual(listed('week'),{'removed':'removed','moves':'moves','sick':'sick','leave':'leave','pair-a':'removed','pair-b':'removed'});
+assert.deepEqual(listed('week'),{'removed':'removed','moves':'moves','sick':'sick','leave':'moves','pair-a':'removed','pair-b':'removed'});
 assert.deepEqual(listed('all'),{...listed('week'),later:'leave'});
+for(const reason of ['Мероприятие','Поручение','Командировка']){
+ const marked={...db,absences:[{...db.absences[1],reason}]};
+ assert.equal(Reserve.category(E.effective(marked).find(l=>l.id==='leave'),marked),'removed');
+}
+const overlap={...db,overrides:{},absences:[...db.absences,
+ {id:'a3',teacherId:'leave-teacher',startDate:day,endDate:next,reason:'Отгул'},
+ {id:'a4',classId:'class',startDate:day,endDate:day,startSlot:4,endSlot:4,reason:'Экскурсия'}
+]};
+const overlapping=()=>E.effective(overlap).find(l=>l.id==='leave');
+assert.equal(Reserve.rows(overlap,'week',day).filter(l=>l.id==='leave').length,1);
+assert.equal(Reserve.category(overlapping(),overlap),'removed');
+assert.equal(E.classAbsenceFor(overlapping(),overlap).id,'a4');
+assert.equal(Reserve.category({...overlapping(),absenceReturnFor:'a4'},overlap),'moves');
+overlap.overrides.leave={absenceReturnFor:'a2'};
+assert(overlapping().suspended);
+overlap.overrides.leave.absenceReturnIds=['a3','a4'];
+assert(!overlapping().suspended);
+delete overlap.overrides.leave;
+overlap.absences=overlap.absences.filter(a=>a.id!=='a2');
+assert(overlapping().suspended);
+overlap.absences=overlap.absences.filter(a=>a.id!=='a4');
+assert(overlapping().suspended);
+assert.equal(Reserve.category(overlapping(),overlap),'moves');
 const before=structuredClone(db);
 const week=Reserve.rows(db,'week',day);
 const afterWeek={...db,discardedReserveIds:Reserve.discardedIds(db,week)};

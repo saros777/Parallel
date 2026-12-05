@@ -102,7 +102,7 @@ window.parallelBeforeClose=async()=>{
 };
 function projectAdopt(next,info){
  const migrated=!!next.__catalogChanged;
- clearTimeout(saveTimer);studioCancel();db=next;settings={subject:true,teacher:true,room:true,group:true,abbreviate:true,labels:{},...db.preferences};revision=info?.revision??revision;selectedClasses=null;classFilter='';teacherFilter='';selectedLesson=null;route='schedule';studioPeriod='base';date=SM.anchor(db);saveError='';dirty=migrated;fingerprint=migrated?'':stateMark();projectSetInfo({...info||{name:(db.meta.projectName||'Расписание')+'.parallel',modified:false},modified:migrated||info?.modified});render();
+ clearTimeout(saveTimer);studioCancel();db=next;settings={subject:true,teacher:true,room:true,group:true,abbreviate:true,labels:{},...db.preferences};revision=info?.revision??revision;selectedClasses=null;classFilter='';teacherFilter='';coverTeacher='';coverClass='';coverLesson=null;selectedLesson=null;route='schedule';studioPeriod='base';date=SM.anchor(db);saveError='';dirty=migrated;fingerprint=migrated?'':stateMark();projectSetInfo({...info||{name:(db.meta.projectName||'Расписание')+'.parallel',modified:false},modified:migrated||info?.modified});render();
 }
 async function projectOpen(index=null){
  if($('#dialog').open)return;

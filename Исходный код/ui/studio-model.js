@@ -76,7 +76,11 @@
   if(t?.allowedSlots?.length&&!t.allowedSlots.includes(l.slot))out.push('Урок вне разрешённого времени учителя');
   return out;
  }
- function suspended(l,db){if(!db.preferences?.studioSuspensions||l.parked||l.cancelled)return false;const a=(db.absences||[]).find(a=>a.teacherId===l.teacherId&&a.startDate<=l.date&&a.endDate>=l.date&&l.slot>=(a.startSlot||1)&&l.slot<=(a.endSlot||20));return !!(a&&l.absenceReturnFor!==a.id)}
+ function suspended(l,db){
+  if(!db.preferences?.studioSuspensions||l.parked||l.cancelled)return false;
+  const E=root.ScheduleEngine;
+  return E.absencesFor(l,db).some(a=>!E.absenceAcknowledged(l,a));
+ }
  function activeWeek(l,db){if(db.basePreview||db.studioResolvedRows||l.cycleWeeks!==2)return true;const week=Math.round((Date.parse(monday(l.date))-Date.parse(db.baseSchedule?.week||anchor(db)))/604800000);return ((week%2)+2)%2===(l.cyclePhase||0)}
  function targetAllowed(l,axis,entity){return l[axis==='teachers'?'teacherId':axis==='rooms'?'roomId':'classId']===entity}
  const api={targetAllowed,suspended,activeWeek,day,add,monday,signature,anchor,template,expand,commitBase,restrictions};

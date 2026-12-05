@@ -12,3 +12,8 @@
 [data-theme=dark] #save-state{color:#9bd3b0}[data-theme=dark] #save-state.unsaved{color:#f3a4ad}
 @media print{#print-root .print-class-rows th:first-child{width:48px;white-space:nowrap}}
 @media print{.print-class-rows{color:#111;background:#fff;font:12px/1.12 Inter,sans-serif}.print-class-rows h1{font-size:16px;margin:0 0 8px}.print-class-rows table{border-collapse:collapse;table-layout:fixed;width:100%}.print-class-rows th,.print-class-rows td{border:1px solid #888;padding:3px;vertical-align:top;overflow-wrap:anywhere}.print-class-rows th:first-child{width:42px}.print-class-rows thead{display:table-header-group}.print-class-rows tr{break-inside:avoid}.print-class-rows p{font-size:12px}.print-class-rows small{font-size:12px;display:block}.print-row-card+.print-row-card{border-top:1px dotted #aaa;margin-top:3px;padding-top:3px}}
+
+.absence-choices{min-inline-size:0;margin:0;padding:6px 10px 8px;border:1px solid var(--line);border-radius:5px}
+.absence-choice-list{max-height:10rem;overflow:auto}
+.absence-choice{display:flex;align-items:center;gap:8px;min-height:27px;cursor:pointer}
+.absence-choice[hidden]{display:none}

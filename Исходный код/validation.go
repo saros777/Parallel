@@ -49,8 +49,8 @@ func validateState(raw json.RawMessage) error {
 		Overrides           map[string]json.RawMessage
 		DiscardedReserveIDs []string `json:"discardedReserveIds"`
 		Absences            []struct {
-			ID, TeacherID, Start, End, StartDate, EndDate, Date string
-			StartSlot, EndSlot                                  *int
+			ID, TeacherID, ClassID, Start, End, StartDate, EndDate, Date string
+			StartSlot, EndSlot                                           *int
 		}
 	}
 	if json.Unmarshal(raw, &doc) != nil {
@@ -215,7 +215,13 @@ func validateState(raw json.RawMessage) error {
 		if !validDate(start) || !validDate(end) || end < start || from < 1 || to > 20 || from > to {
 			return errors.New("неверные даты или номера уроков отсутствия")
 		}
-		if err := ref("teachers", a.TeacherID, true); err != nil {
+		if (a.TeacherID == "") == (a.ClassID == "") {
+			return errors.New("укажите учителя или класс в записи об отсутствии")
+		}
+		if err := ref("teachers", a.TeacherID, false); err != nil {
+			return err
+		}
+		if err := ref("classes", a.ClassID, false); err != nil {
 			return err
 		}
 	}

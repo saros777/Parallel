@@ -29,7 +29,7 @@
   const copies=source.map(lesson=>{
    const block=blockCopies.get(lesson.blockId),timing=times.get(lesson.classId+'|'+lesson.slot)||lesson;
    return {...lesson,id:unique('lesson'),date:to,courseId:null,callId:timing.callId||null,time:timing.time||'',
-    cancelled:false,parked:false,suspended:false,parkingArea:null,absenceReturnFor:null,baseHoliday:false,
+    cancelled:false,parked:false,suspended:false,parkingArea:null,absenceReturnFor:null,absenceReturnIds:null,baseHoliday:false,
     cycleWeeks:1,cyclePhase:0,blockId:block?.id||null,blockOffset:block?lesson.slot-block.first:0,blockLength:block?.length||1,
     roomHint:rooms.roomHint(db.preferences?.roomPolicy,lesson),roomShares:[]};
   });

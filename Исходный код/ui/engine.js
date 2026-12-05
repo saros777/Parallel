@@ -102,7 +102,16 @@ function disjoint(a,b,db){
  const ga=ordinal(a.groupName||''),gb=ordinal(b.groupName||'');
  return !!(ga&&gb&&ga!==gb);
 }
-function absenceFor(l,db){return !l.parked&&(db.absences||[]).find(a=>id(a.teacherId)===id(l.teacherId)&&a.startDate<=l.date&&a.endDate>=l.date&&l.slot>=(a.startSlot||1)&&l.slot<=(a.endSlot||20))}
+function absenceMatches(a,l){
+ const start=a.startDate||a.date,end=a.endDate||start;
+ const target=a.classId?l.classId===a.classId:a.teacherId&&l.teacherId===a.teacherId;
+ return !!target&&!l.parked&&start<=l.date&&end>=l.date&&l.slot>=(a.startSlot||1)&&l.slot<=(a.endSlot||20);
+}
+function absencesFor(l,db){return (db.absences||[]).filter(a=>absenceMatches(a,l))}
+function classAbsenceFor(l,db){return (db.absences||[]).findLast(a=>a.classId&&absenceMatches(a,l))}
+function absenceFor(l,db){return classAbsenceFor(l,db)||(db.absences||[]).findLast(a=>a.teacherId&&absenceMatches(a,l))}
+function absenceAcknowledged(l,a){return l.absenceReturnFor===a.id||l.absenceReturnIds?.includes(a.id)}
+function absenceNotice(a){return a.classId?'Класс отмечен отсутствующим':'Учитель отмечен отсутствующим'}
 function sameTeachingBlock(a,b,db){return !!(a.teacherId&&a.teacherId===b.teacherId&&a.classId===b.classId&&a.subjectId===b.subjectId&&disjoint(a,b,db))}
 function pairIssues(a,b,db){
  if(a.id===b.id||a.cancelled||b.cancelled||!overlap(a,b))return [];
@@ -119,7 +128,8 @@ function conflicts(db,rows=effective(db)){
   if(!x.teacherId)out.push({lessonIds:[x.id],date:x.date,kind:'Не назначен учитель'});
   if(root.RoomAllocator?.needsRoom(db,x)&&x.roomMode==='auto'&&!x.roomId)out.push({lessonIds:[x.id],date:x.date,kind:'Нет свободного кабинета'});
   for(const kind of root.StudioModel?.restrictions(x,db)||[])out.push({lessonIds:[x.id],date:x.date,kind});
-  if(absenceFor(x,db))out.push({lessonIds:[x.id],date:x.date,kind:'Назначен отсутствующий учитель'});
+  const absence=absenceFor(x,db);
+  if(absence)out.push({lessonIds:[x.id],date:x.date,kind:absence.classId?absenceNotice(absence):'Назначен отсутствующий учитель'});
  }
  for(const ls of Object.values(days))for(let i=0;i<ls.length;i++)for(let j=i+1;j<ls.length;j++){
   for(const kind of pairIssues(ls[i],ls[j],db))out.push({lessonIds:[ls[i].id,ls[j].id],date:ls[i].date,kind});
@@ -129,9 +139,10 @@ function conflicts(db,rows=effective(db)){
 function changeIssues(candidate,db,rows=effective(db),ignore=[]){
  const issues=root.StudioModel?root.StudioModel.restrictions(candidate,db):[];
  if(!candidate.cancelled&&!candidate.parked){
-  if(absenceFor(candidate,db))issues.push('Учитель отмечен отсутствующим');
+  const absence=absenceFor(candidate,db);
+  if(absence)issues.push(absenceNotice(absence));
   if(root.RoomAllocator?.needsRoom(db,candidate)&&candidate.roomMode==='auto'&&!candidate.roomId)issues.push('Нет свободного кабинета: выберите другой слот или добавьте кабинет');
-  for(const other of rows)if(other.id!==candidate.id&&!ignore.includes(other.id))issues.push(...pairIssues(candidate,other,db));
+  for(const other of rows)if(other.id!==candidate.id&&!other.suspended&&!ignore.includes(other.id))issues.push(...pairIssues(candidate,other,db));
   const cal=(db.calendar||[]).find(x=>x.classId===candidate.classId&&x.date===candidate.date);
   if(cal?.isHoliday)issues.push('В календаре ВШ этот день отмечен неучебным');
  }
@@ -147,6 +158,7 @@ function subjectFamily(name){
  return null;
 }
 function candidates(lesson,db){
+ if(classAbsenceFor(lesson,db))return [];
  const rows=effective(db);
  const names=new Map(db.subjects.map(s=>[id(s.id),s.name]));
  const target=subjectIdentity(names.get(id(lesson.subjectId))),family=subjectFamily(target);
@@ -163,7 +175,11 @@ function candidates(lesson,db){
   const relatedSubjects=taught.filter(s=>family&&subjectFamily(names.get(s))===family);
   if(!exact.length&&!relatedSubjects.length)return null;
   const l={...lesson,teacherId:t.id};
-  const busy=(root.StudioModel&&root.StudioModel.restrictions(l,db).length)||absenceFor(l,db)||rows.some(x=>x.id!==l.id&&!x.cancelled&&x.teacherId===t.id&&overlap(x,l));
+  const busy=(root.StudioModel&&root.StudioModel.restrictions(l,db).length)||absenceFor(l,db)||rows.some(x=>{
+   if(x.id===l.id||x.cancelled||x.parked||x.suspended||x.teacherId!==t.id||!overlap(x,l))return false;
+   const absence=classAbsenceFor(x,db);
+   return !absence||absenceAcknowledged(x,absence);
+  });
   const subject=!!exact.length,related=!subject&&!!relatedSubjects.length;
   const known=db.lessons.some(x=>x.teacherId===t.id&&x.classId===l.classId);
   const matchingSubjects=[...new Set((subject?exact:relatedSubjects).map(s=>names.get(s)).filter(Boolean))];
@@ -246,6 +262,8 @@ function newIssues(db,patches){
  const existing=new Set(conflicts(db,original).map(key));
  const errors=conflicts(db,after).filter(x=>!existing.has(key(x)));
  for(const p of patches)if(!p.after.cancelled&&!p.after.parked){
+  const absence=classAbsenceFor(p.after,db);
+  if(absence&&!absenceAcknowledged(p.after,absence)&&!absenceMatches(absence,p.before)&&!errors.some(x=>x.kind===absenceNotice(absence)&&x.lessonIds.includes(p.id)))errors.push({kind:absenceNotice(absence),lessonIds:[p.id]});
   if((db.calendar||[]).some(c=>c.classId===p.after.classId&&c.date===p.after.date&&c.isHoliday))errors.push({kind:'Неучебный день',lessonIds:[p.id]});
  }
  return errors;
@@ -267,7 +285,7 @@ function optimize(db,date,options={}){
   const prev=changes.get(before.id);changes.set(before.id,{id:before.id,before:prev?.before||before,after,reason:prev?prev.reason+'; '+reason:reason});
   work.overrides[before.id]={...work.overrides[before.id],...after};
  }
- const affected=effective(work).filter(l=>l.date===date&&ids.includes(l.classId)&&!l.cancelled&&absenceFor(l,work));
+ const affected=effective(work).filter(l=>l.date===date&&ids.includes(l.classId)&&!l.cancelled&&absenceFor(l,work)&&!classAbsenceFor(l,work));
  const eligible=c=>!c.busy&&(c.subject||options.allowRelated!==false);
  affected.sort((a,b)=>candidates(a,work).filter(eligible).length-candidates(b,work).filter(eligible).length);
  for(const l of affected){
@@ -319,7 +337,7 @@ function optimize(db,date,options={}){
  const patches=resolvePatches(db,[...changes.values()]);
  return {patches,unresolved,errors:newIssues(db,patches)};
 }
-const api={id,addDays,effectiveRows,effective,effectiveBetween,minutes,overlap,disjoint,sameTeachingBlock,absenceFor,pairIssues,conflicts,changeIssues,candidates,subjectFamily,slotInfo,rebuild,generateBase,validate,newIssues,transfer,optimize,patchedDB,resolvePatches,roomOnlyChange,profileKeys,profileNames,profileShort,classProfiles,profileAudience,profileRank,sortProfileRows,profileLines};
+const api={id,addDays,effectiveRows,effective,effectiveBetween,minutes,overlap,disjoint,sameTeachingBlock,absenceFor,absencesFor,classAbsenceFor,absenceMatches,absenceAcknowledged,absenceNotice,pairIssues,conflicts,changeIssues,candidates,subjectFamily,slotInfo,rebuild,generateBase,validate,newIssues,transfer,optimize,patchedDB,resolvePatches,roomOnlyChange,profileKeys,profileNames,profileShort,classProfiles,profileAudience,profileRank,sortProfileRows,profileLines};
 root.ScheduleEngine=api;
 if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

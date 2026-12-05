@@ -127,7 +127,11 @@ function studioCheck(raw,edits=raw){
   return {...p,after:{...p.after,roomHint:retain?RoomAllocator.roomHint(settings.roomPolicy,p.before):null}};
  });
  const result=W.assess(studioWork,patches);
- const restrictions=edits.flatMap(p=>[...SM.restrictions(p.after,db),...(E.absenceFor(p.after,studioWork)?['Учитель отмечен отсутствующим']:[])].map(kind=>({kind,lessonIds:[p.id]})));
+ const restrictions=edits.flatMap(p=>{
+  const kinds=SM.restrictions(p.after,db),absence=E.absenceFor(p.after,studioWork);
+  if(absence)kinds.push(E.absenceNotice(absence));
+  return kinds.map(kind=>({kind,lessonIds:[p.id]}));
+ });
  return {patches:result.patches,issues:[...result.issues,...restrictions]};
 }
 function studioClosePopup(){document.querySelector('#studio-popover')?.remove()}
@@ -225,7 +229,9 @@ function studioPlan(td,action=null,targetId=null){
  for(const {id,after} of patches){
   if(memberIds.has(id)){
    Object.assign(after,studioTime(after.classId,after.date,after.slot),{parkingArea:null,reserveCategory:null,suspended:false});
-   after.absenceReturnFor=E.absenceFor(after,studioWork)?.id||null;
+   const absences=E.absencesFor(after,studioWork);
+   after.absenceReturnFor=absences[0]?.id||null;
+   after.absenceReturnIds=absences.length>1?absences.map(a=>a.id):null;
    if(newBlock)after.blockId=newBlock;
    if(fromReserve&&!SM.activeWeek(after,db))Object.assign(after,{cycleWeeks:1,cyclePhase:0});
   }else if(fromReserve&&after.parked){
@@ -286,7 +292,8 @@ function studioQuickAvailability(td){
  const notes=[];
  for(const candidate of candidates){
   notes.push(...SM.restrictions(candidate,db));
-  if(E.absenceFor(candidate,studioWork))notes.push('Учитель отмечен отсутствующим');
+  const absence=E.absenceFor(candidate,studioWork);
+  if(absence)notes.push(E.absenceNotice(absence));
   if((studioWork.calendar||[]).some(c=>c.classId===candidate.classId&&c.date===candidate.date&&c.isHoliday))notes.push('Неучебный день');
   for(const other of studioRows)if(!changed.has(other.id)&&!other.cancelled&&!other.parked&&!other.suspended)notes.push(...E.pairIssues(candidate,other,studioWork).filter(kind=>kind!=='Кабинет занят одновременно'));
  }

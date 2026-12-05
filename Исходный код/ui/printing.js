@@ -26,7 +26,7 @@ showPrint=function(options){
  let prefs=PrintTools.preferences(settings.printLayout?.schema===2?settings.printLayout:PrintTools.defaults),drawTimer,allFit=false,exporting=false;
  if(initialView==='teachers'||initialView==='classes')prefs.view=initialView;
  const native=window.DESKTOP?.native?window.go?.main?.DesktopBridge:null;
- const printVersion=window.DESKTOP?.version||'5.4.35';
+ const printVersion=window.DESKTOP?.version||'5.4.36';
  const shareMax=typeof native?.SendMAXSchedule==='function';
  const shareWeb=typeof native?.OpenChatPhoto==='function'&&typeof native?.ValidateChatDestination==='function';
  const sendMAXWeb=typeof native?.SendMAXWebPhoto==='function';
@@ -69,7 +69,7 @@ showPrint=function(options){
  // Current studio rows include unsaved edits and the room numbers visible on screen.
  function loadDay(){
   const visibleDay=route==='schedule'&&(studioPeriod==='weeks'||base&&studioPeriod==='base')&&studioDates.includes(printDate);
-  const source=visibleDay?studioRows.filter(l=>l.date===printDate):E.effectiveBetween(db,printDate,printDate);
+  const source=visibleDay?studioRows.filter(l=>l.date===printDate):E.effectiveBetween({...db,preferences:settings},printDate,printDate);
   return E.sortProfileRows(source.filter(l=>!l.cancelled&&!l.parked&&!l.suspended).map(l=>({...l,profileAudience:E.profileAudience(l,db)})),db);
  }
  let classes=[],rows=[],pageGroups=[];
@@ -388,7 +388,7 @@ showPrint=function(options){
   const label=prefs.view==='teachers'?'учителей':'классов';
   $('#print-selection').textContent=`${PrintTools.dateLabel(printDate)} · ${classes.length} ${label} · ${prefs.orientation==='portrait'?'вертикально':'альбомно'}`;
   const cellLines=(c,slot)=>{const ls=rows.filter(l=>l[prefs.view==='teachers'?'teacherId':'classId']===c.id&&l.slot===slot);return prefs.view==='teachers'?ls.map((lesson,start)=>({lesson,lane:null,lanes:Math.max(1,ls.length),start,span:1})):printParts(ls,c.name)},cellHTML=(c,slot)=>{const lines=cellLines(c,slot);return lines.length?`<div class="print-slot-stack" style="--parts:${Math.max(1,...lines.map(x=>x.lanes||1))}">${lines.map(line).join('')}</div>`:'<span class="print-empty">·</span>'};
-  preview.innerHTML=pageGroups.map(g=>{const fill=prefs.layout==='sheet'&&g.classes.length>=18,teacherView=prefs.view==='teachers';return `<section class="print-compact-sheet ${fill?'print-fill-page':''} ${teacherView?'print-teachers':'print-classes'}" style="--print-font:${prefs.font}pt;--print-label-font:${Math.min(prefs.font,8)}pt;--print-pad:${teacherView?0.25:prefs.orientation==='landscape'?0.3:0.7}mm;--slot-pad:${teacherView?0.12:prefs.orientation==='landscape'?0.15:0.45}mm;--table-width:${tableWidth}mm;--sheet-height:${height-2}mm;width:${width}mm"><header class="print-title"><h1>Расписание ${PrintTools.dateLabel(printDate)}</h1></header><table class="compact-print-table"><colgroup><col style="width:${labelWidth}mm">${Array.from({length:max},()=>'<col>').join('')}</colgroup><thead><tr><th>${teacherView?'Учитель':'Кл.'}</th>${Array.from({length:max},(_,i)=>`<th>${i+1}</th>`).join('')}</tr></thead><tbody>${g.classes.map((c,j)=>`<tr class="${prefs.banding&&(teacherView?j%2===1:parseInt(c.name)%2===0)?'print-grade-band':''}"><th scope="row">${h(c.name)}</th>${Array.from({length:max},(_,i)=>`<td>${cellHTML(c,i+1)}</td>`).join('')}</tr>`).join('')}</tbody></table></section>`}).join('');
+  preview.innerHTML=pageGroups.map(g=>{const fill=prefs.layout==='sheet'&&g.classes.length>=18,teacherView=prefs.view==='teachers';return `<section class="print-compact-sheet ${fill?'print-fill-page':''} ${teacherView?'print-teachers':'print-classes'}" style="--print-font:${prefs.font}pt;--print-label-font:${Math.min(prefs.font,8)}pt;--print-pad:${teacherView?0.25:prefs.orientation==='landscape'?0.3:0.7}mm;--slot-pad:${teacherView?0.12:prefs.orientation==='landscape'?0.15:0.45}mm;--table-width:${tableWidth}mm;--sheet-height:${height-2}mm;width:${width}mm"><header class="print-title"><h1>${PrintTools.scheduleTitle(prefs.view,printDate)}</h1></header><table class="compact-print-table"><colgroup><col style="width:${labelWidth}mm">${Array.from({length:max},()=>'<col>').join('')}</colgroup><thead><tr><th>${teacherView?'Учитель':'Кл.'}</th>${Array.from({length:max},(_,i)=>`<th>${i+1}</th>`).join('')}</tr></thead><tbody>${g.classes.map((c,j)=>`<tr class="${prefs.banding&&(teacherView?j%2===1:parseInt(c.name)%2===0)?'print-grade-band':''}"><th scope="row">${h(c.name)}</th>${Array.from({length:max},(_,i)=>`<td>${cellHTML(c,i+1)}</td>`).join('')}</tr>`).join('')}</tbody></table></section>`}).join('');
   allFit=!!classes.length;const fonts=[];
   $$('#paper-preview .print-compact-sheet').forEach(sheet=>{
    const limit=height*96/25.4-4,used=()=>Math.max(sheet.offsetHeight,sheet.scrollHeight),wide=()=>[...sheet.querySelectorAll('.print-primary-line strong')].some(x=>x.scrollWidth>x.clientWidth+1),labelsWide=()=>[...sheet.querySelectorAll('tbody th[scope="row"]')].some(x=>x.scrollWidth>x.clientWidth+1);let font=prefs.font,labelFont=Math.min(prefs.font,8);

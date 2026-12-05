@@ -33,11 +33,11 @@
     return cell(paragraphs.length?paragraphs:[para('·')],i+1);
    })]})});
    return {properties:{page:{size:{width:11906,height:16838,orientation:land?D.PageOrientation.LANDSCAPE:D.PageOrientation.PORTRAIT},margin:{top:mm(prefs.margin),right:mm(horizontalMargin),bottom:mm(prefs.margin),left:mm(horizontalMargin),header:0,footer:0}}},children:[
-    new D.Paragraph({alignment:D.AlignmentType.CENTER,keepNext:true,spacing:{after:40},children:[new D.TextRun({text:'Расписание '+root.PrintTools.dateLabel(date),bold:true,size:24})]}),
+    new D.Paragraph({alignment:D.AlignmentType.CENTER,keepNext:true,spacing:{after:40},children:[new D.TextRun({text:root.PrintTools.scheduleTitle(prefs.view,date),bold:true,size:24})]}),
     new D.Table({alignment:D.AlignmentType.CENTER,width:{size:width,type:D.WidthType.DXA},columnWidths:widths,layout:D.TableLayoutType.FIXED,borders:{top:border,bottom:border,left:border,right:border,insideHorizontal:border,insideVertical:border},margins:{top:20,bottom:20,left:35,right:35},rows:[head,...data]})
    ]};
   });
-  return new D.Document({creator:'Параллель '+(window.DESKTOP?.version||'5.4.35'),title:'Расписание '+date,description:'Редактируемая таблица расписания',styles:{default:{document:{run:{font:'Calibri',size:font*2},paragraph:{spacing:{before:0,after:0}}}}},sections});
+  return new D.Document({creator:'Параллель '+(window.DESKTOP?.version||'5.4.36'),title:root.PrintTools.scheduleTitle(prefs.view,date),description:'Редактируемая таблица расписания',styles:{default:{document:{run:{font:'Calibri',size:font*2},paragraph:{spacing:{before:0,after:0}}}}},sections});
  }
  root.WordExport={build};
  if(typeof module!=='undefined')module.exports=root.WordExport;

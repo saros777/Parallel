@@ -198,3 +198,31 @@ func TestWireCompressionAndLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectClassAndTeacherAbsences(t *testing.T) {
+	var state map[string]json.RawMessage
+	if err := json.Unmarshal(projectFixture(), &state); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, absences string
+		valid          bool
+	}{
+		{"class", `[{"id":"class-absence","classId":"c","startDate":"2026-09-07","endDate":"2026-09-09","startSlot":2,"endSlot":4}]`, true},
+		{"overlapping teachers", `[{"id":"a","teacherId":"t","startDate":"2026-09-07"},{"id":"b","teacherId":"t","startDate":"2026-09-05","endDate":"2026-09-09"}]`, true},
+		{"missing target", `[{"id":"a","startDate":"2026-09-07"}]`, false},
+		{"unknown class", `[{"id":"a","classId":"missing","startDate":"2026-09-07"}]`, false},
+		{"both targets", `[{"id":"a","classId":"c","teacherId":"t","startDate":"2026-09-07"}]`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state["absences"] = json.RawMessage(tc.absences)
+			raw, err := json.Marshal(state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := validateState(raw); (err == nil) != tc.valid {
+				t.Fatalf("valid=%v, got %v", tc.valid, err)
+			}
+		})
+	}
+}

@@ -1,7 +1,7 @@
 /* Dispatcher v2: server persistence, class-row weekly matrix and cover desk. */
 const API='';
 let revision=0,connected=false,saving=false,saveTimer=null,saveAgain=false,saveError='',lastSaved='',fingerprint='',loading=true;
-let selectedLesson=null,coverLesson=null,coverTeacher='',coverShow='pending',axis='classes',compact=true,month='2026-09';
+let selectedLesson=null,coverLesson=null,coverTeacher='',coverClass='',coverShow='pending',axis='classes',compact=true,month='2026-09';
 const nativeRender=render,nativeCard=card,nativeData=renderData;
 mode='week';theme='light';document.documentElement.dataset.theme=theme;
 titles.schedule=['Расписание','Классы сверху вниз · Понедельник–пятница слева направо'];
@@ -151,31 +151,36 @@ function renderInspector(){
  $('#inspect-cancel').onclick=()=>l.cancelled?showLesson(l.id):cancelLesson(l);
 }
 function coverRows(){
- return E.effective(db).filter(l=>!l.parked&&l.date===date&&(!coverTeacher||(db.lessons.find(b=>b.id===l.id)?.teacherId||l.teacherId)===coverTeacher)&&(coverShow==='all'||(!l.cancelled&&E.absenceFor(l,db))));
+ return E.effective(db).filter(l=>!l.parked&&l.date===date&&(!coverTeacher||(db.lessons.find(b=>b.id===l.id)?.teacherId||l.teacherId)===coverTeacher)&&(!coverClass||l.classId===coverClass)&&(coverShow==='all'||(!l.cancelled&&E.absenceFor(l,db))));
 }
+function absenceName(a){return a.classId?'Класс '+lookup('classes',a.classId)?.name:short(teacherName(a.teacherId))}
 function teacherStrip(tid,d){
- const rows=E.effective(db).filter(l=>l.date===d&&l.teacherId===tid&&!l.cancelled&&!l.parked);
+ const rows=E.effectiveBetween({...db,preferences:settings},d,d).filter(l=>l.teacherId===tid&&!l.cancelled&&!l.parked&&!l.suspended);
  return `<div class="teacher-strip">${Array.from({length:8},(_,i)=>{const ls=rows.filter(l=>l.slot===i+1),abs=E.absenceFor({teacherId:tid,date:d,slot:i+1},db);return `<span title="${h(abs?'Отсутствует':ls.map(x=>lookup('classes',x.classId)?.name+' '+subjectName(x)).join(', ')||'Свободен')}" class="${abs?'unavailable':ls.length?'occupied':'free'}"><small>${i+1}</small>${h(abs?'Нет':ls.map(x=>lookup('classes',x.classId)?.name).join('/')||'·')}</span>`}).join('')}</div>`;
 }
 renderAbsences=function(){
  $('#heading-actions').innerHTML='<button id="add-absence" class="primary">Добавить отсутствие</button><button id="rebuild">Рассчитать замены</button><button id="month-report">Отчет за месяц</button>';
  $('#add-absence').onclick=()=>showAbsence();$('#rebuild').onclick=showRebuild;$('#month-report').onclick=showMonthReport;
- $('#controls').innerHTML=`<div class="ribbon">${dateBar()}<select id="cover-filter" aria-label="Учитель">${options(db.teachers,coverTeacher,'Все учителя')}</select><div class="segmented"><button data-cover-show="pending" class="${coverShow==='pending'?'active':''}">Требуют решения</button><button data-cover-show="all" class="${coverShow==='all'?'active':''}">Все уроки дня</button></div><span class="spacer"></span><button id="print-cover">Печать замен</button></div>`;
+ $('#controls').innerHTML=`<div class="ribbon">${dateBar()}<select id="cover-filter" aria-label="Учитель">${options(db.teachers,coverTeacher,'Все учителя')}</select><select id="cover-class" aria-label="Класс">${options(db.classes,coverClass,'Все классы')}</select><div class="segmented"><button data-cover-show="pending" class="${coverShow==='pending'?'active':''}">Требуют решения</button><button data-cover-show="all" class="${coverShow==='all'?'active':''}">Все уроки дня</button></div><span class="spacer"></span><button id="print-cover">Печать замен</button></div>`;
  bindDateBar();$('#cover-filter').onchange=e=>{coverTeacher=e.target.value;coverLesson=null;render()};
+ $('#cover-class').onchange=e=>{coverClass=e.target.value;coverLesson=null;render()};
  $$('[data-cover-show]').forEach(b=>b.onclick=()=>{coverShow=b.dataset.coverShow;coverLesson=null;render()});
  $('#print-cover').onclick=printCover;
- const absent=db.absences.filter(a=>a.startDate<=date&&a.endDate>=date);
+ const absent=db.absences.filter(a=>(a.startDate||a.date)<=date&&(a.endDate||a.startDate||a.date)>=date);
  const lessons=coverRows().sort((a,b)=>a.slot-b.slot||lookup('classes',a.classId)?.name.localeCompare(lookup('classes',b.classId)?.name,'ru',{numeric:true}));
  let l=lessons.find(x=>x.id===coverLesson)||lessons[0];coverLesson=l?.id||null;
  const pending=E.effective(db).filter(x=>x.date===date&&!x.cancelled&&E.absenceFor(x,db));
- $('#view').innerHTML=`<div class="cover-summary"><strong>${absent.length}</strong> отсутствий <strong>${pending.length}</strong> уроков требуют решения <span>Выберите урок, затем преподавателя справа</span></div><div class="cover-workspace"><section class="cover-pane"><header><h2>Отсутствуют</h2><span>${absent.length}</span></header><div class="pane-content">${absent.map(a=>`<article class="absent-item"><strong>${h(short(teacherName(a.teacherId)))}</strong><small>${h(a.reason)} · уроки ${a.startSlot||1}–${a.endSlot||8}</small><small>${a.startDate} — ${a.endDate}</small><p>${h(a.note||'')}</p><button data-absence-filter="${a.teacherId}">Показать уроки</button><button data-remove-absence="${a.id}">Снять отметку</button></article>`).join('')||'<div class="empty-pane">Нет отсутствующих на эту дату.<br>Нажмите «Добавить отсутствие».</div>'}</div></section><section class="cover-pane"><header><h2>Уроки на замену</h2><span>${lessons.length}</span></header><div class="pane-content">${lessons.map(x=>`<button class="cover-lesson ${x.id===coverLesson?'selected':''}" data-cover-lesson="${x.id}"><span class="slot-badge">${x.slot}</span><span><strong>${h(lookup('classes',x.classId)?.name)} · ${h(subjectName(x))}</strong><small>${h(short(teacherName(x.teacherId)))}${x.groupName?' · '+h(x.groupName):''}</small></span><span class="tag">${x.cancelled?'Отменен':E.absenceFor(x,db)?'Нужна замена':db.overrides[x.id]?'Изменен':'По плану'}</span></button>`).join('')||'<div class="empty-pane">Нерешенных уроков нет.<br>Можно посмотреть все уроки дня.</div>'}</div></section><section class="cover-pane candidates-pane"><header><h2>Кто может заменить</h2></header><div class="pane-content" id="cover-candidates"></div></section></div>`;
+ $('#view').innerHTML=`<div class="cover-summary"><strong>${absent.length}</strong> отсутствий <strong>${pending.length}</strong> уроков требуют решения <span>Выберите урок, чтобы посмотреть доступные действия</span></div><div class="cover-workspace"><section class="cover-pane"><header><h2>Отсутствуют</h2><span>${absent.length}</span></header><div class="pane-content">${absent.map(a=>`<article class="absent-item"><strong>${h(absenceName(a))}</strong><small>${h(a.reason)} · уроки ${a.startSlot||1}–${a.endSlot||8}</small><small>${h(a.startDate||a.date)} — ${h(a.endDate||a.startDate||a.date)}</small><p>${h(a.note||'')}</p><button data-absence-filter="${h(a.id)}">Показать уроки</button><button data-remove-absence="${a.id}">Снять отметку</button></article>`).join('')||'<div class="empty-pane">Нет отсутствующих на эту дату.<br>Нажмите «Добавить отсутствие».</div>'}</div></section><section class="cover-pane"><header><h2>Уроки дня</h2><span>${lessons.length}</span></header><div class="pane-content">${lessons.map(x=>`<button class="cover-lesson ${x.id===coverLesson?'selected':''}" data-cover-lesson="${x.id}"><span class="slot-badge">${x.slot}</span><span><strong>${h(lookup('classes',x.classId)?.name)} · ${h(subjectName(x))}</strong><small>${h(short(teacherName(x.teacherId)))}${x.groupName?' · '+h(x.groupName):''}</small></span><span class="tag">${x.cancelled?'Отменен':E.classAbsenceFor(x,db)?'Класс отсутствует':E.absenceFor(x,db)?'Нужна замена':db.overrides[x.id]?'Изменен':'По плану'}</span></button>`).join('')||'<div class="empty-pane">Нерешенных уроков нет.<br>Можно посмотреть все уроки дня.</div>'}</div></section><section class="cover-pane candidates-pane"><header><h2>Кто может заменить</h2></header><div class="pane-content" id="cover-candidates"></div></section></div>`;
  $$('[data-cover-lesson]').forEach(b=>b.onclick=()=>{coverLesson=b.dataset.coverLesson;render()});
- $$('[data-absence-filter]').forEach(b=>b.onclick=()=>{coverTeacher=b.dataset.absenceFilter;render()});
+ $$('[data-absence-filter]').forEach(b=>b.onclick=()=>{
+  const a=absent.find(a=>a.id===b.dataset.absenceFilter);
+  coverTeacher=a.teacherId||'';coverClass=a.classId||'';coverLesson=null;render();
+ });
  $$('.absent-item').forEach((el,i)=>{
   const a=absent[i],button=document.createElement('button');button.textContent='Отменить без замены за день';button.className='danger';
   button.onclick=()=>{
-   const patches=E.effective(db).filter(x=>x.date===date&&!x.cancelled&&E.absenceFor(x,db)?.id===a.id).map(x=>({id:x.id,before:x,after:{...x,cancelled:true,cancelReason:a.reason,absenceId:a.id}}));
-   previewPatches('Отмена без замены · '+short(teacherName(a.teacherId)),patches,[]);
+   const patches=E.effective(db).filter(x=>x.date===date&&!x.cancelled&&E.absenceMatches(a,x)).map(x=>({id:x.id,before:x,after:{...x,cancelled:true,cancelReason:a.reason,absenceId:a.id}}));
+   previewPatches('Отмена без замены · '+absenceName(a),patches,[]);
   };
   el.appendChild(button);
  });
@@ -183,11 +188,13 @@ renderAbsences=function(){
  if(l)renderCandidates(l);else $('#cover-candidates').innerHTML='<div class="empty-pane">Выберите урок в средней колонке.</div>';
 };
 function renderCandidates(l){
+ const classAbsent=E.classAbsenceFor(l,db);
  const list=E.candidates(l,db).filter(c=>c.teacher.id!==l.teacherId);
- $('#cover-candidates').innerHTML=`<div class="selected-cover"><strong>${h(lookup('classes',l.classId)?.name)} · ${l.slot}-й урок · ${h(subjectName(l))}</strong><p>${h(teacherName(l.teacherId))}</p>${teacherStrip(l.teacherId,date)}<div class="candidate-actions"><button id="cover-edit">Изменить урок</button><button id="cover-cancel" class="danger">${l.cancelled?'Восстановить':'Отменить без замены'}</button></div></div><p class="hint">Только этот или смежный предмет. Сначала точное совпадение, затем смежный.</p><label class="checkbox-line"><input type="checkbox" id="show-busy">Показать занятых</label><div id="ranked-candidates">${!list.some(c=>!c.busy)?'<p>Нет свободных учителей этого или смежного предмета.</p>':''}${list.map((c,i)=>`<article class="ranked-candidate ${c.busy?'busy hidden-busy':''}"><div class="candidate-title"><span><strong>${h(short(c.teacher.name))}</strong><small>${h(c.qualification)}${c.busy?' · занят или отсутствует':''}${c.known?' · знаком с классом':''}</small></span><button data-replace="${c.teacher.id}" ${c.busy?'disabled':''}>Заменить</button></div>${teacherStrip(c.teacher.id,date)}</article>`).join('')}</div>`;
+ $('#cover-candidates').innerHTML=`<div class="selected-cover"><strong>${h(lookup('classes',l.classId)?.name)} · ${l.slot}-й урок · ${h(subjectName(l))}</strong><p>${h(teacherName(l.teacherId))}</p>${teacherStrip(l.teacherId,date)}<div class="candidate-actions"><button id="cover-edit">Изменить урок</button><button id="cover-cancel" class="danger">${l.cancelled?'Восстановить':'Отменить без замены'}</button></div></div><p class="hint">Только этот или смежный предмет. Сначала точное совпадение, затем смежный.</p><label class="checkbox-line"><input type="checkbox" id="show-busy">Показать занятых</label><div id="ranked-candidates">${classAbsent?'<p>Класс отсутствует. Для этого урока замена не требуется.</p>':!list.some(c=>!c.busy)?'<p>Нет свободных учителей этого или смежного предмета.</p>':''}${list.map((c,i)=>`<article class="ranked-candidate ${c.busy?'busy hidden-busy':''}"><div class="candidate-title"><span><strong>${h(short(c.teacher.name))}</strong><small>${h(c.qualification)}${c.busy?' · занят или отсутствует':''}${c.known?' · знаком с классом':''}</small></span><button data-replace="${c.teacher.id}" ${c.busy?'disabled':''}>Заменить</button></div>${teacherStrip(c.teacher.id,date)}</article>`).join('')}</div>`;
  $('#cover-edit').onclick=()=>showLesson(l.id);
  $('#cover-cancel').onclick=()=>l.cancelled?showLesson(l.id):cancelLesson(l);
  $('#show-busy').onchange=e=>$$('.hidden-busy').forEach(x=>x.classList.toggle('show-busy',e.target.checked));
+ if(classAbsent)$$('#cover-candidates .hint, #cover-candidates .checkbox-line').forEach(el=>el.remove());
  $$('[data-replace]').forEach(b=>b.onclick=()=>{
   const after={...l,teacherId:b.dataset.replace,roomMode:'auto',cancelled:false,substitutionReason:E.absenceFor(l,db)?.reason||'Замена вручную'};
   const p={id:l.id,before:l,after,reason:'Замена учителя'};
@@ -209,15 +216,68 @@ showPrint=function(){
   $('#dialog').close();window.print();
  }}]);
 };
-showAbsence=function(){
- dialog('Добавить отсутствие',`<div class="form-grid"><label class="field full">Учитель<select id="absence-teacher">${options(db.teachers,coverTeacher)}</select></label><label class="field">С даты<input type="date" id="absence-start" value="${date}"></label><label class="field">По дату<input type="date" id="absence-end" value="${date}"></label><label class="field">С урока<input type="number" id="absence-from" min="1" max="20" value="1"></label><label class="field">По урок включительно<input type="number" id="absence-to" min="1" max="20" value="8"></label><label class="field full">Причина<select id="absence-reason"><option>Больничный</option><option>Отгул</option><option>Мероприятие</option><option>Командировка</option><option>Поручение</option><option>Другое</option></select></label><label class="field full">Основание / примечание<input id="absence-note" type="text"></label></div><p class="hint">Отметка применяется только к указанным номерам уроков каждого дня диапазона. Для раздельных интервалов, например 3–4 и 7–8, добавьте две записи: уроки между ними останутся доступными.</p><p id="absence-error" role="alert"></p>`,[{text:'Добавить и подобрать замены',class:'primary',action:()=>{
-  const a={id:'absence-'+Date.now(),teacherId:$('#absence-teacher').value,startDate:$('#absence-start').value,endDate:$('#absence-end').value,startSlot:+$('#absence-from').value,endSlot:+$('#absence-to').value,reason:$('#absence-reason').value,note:$('#absence-note').value.trim()};
-  if(!a.startDate||a.endDate<a.startDate||!Number.isInteger(a.startSlot)||!Number.isInteger(a.endSlot)||a.startSlot<1||a.endSlot>20||a.endSlot<a.startSlot){$('#absence-error').textContent='Проверьте даты и номера уроков.';return}
-  if(db.absences.some(x=>x.teacherId===a.teacherId&&x.startDate<=a.endDate&&x.endDate>=a.startDate&&(x.startSlot||1)<=a.endSlot&&(x.endSlot||20)>=a.startSlot)){$('#absence-error').textContent='В указанное время отсутствие уже зарегистрировано.';return}
-  $('#dialog').close();date=a.startDate;coverTeacher=a.teacherId;coverLesson=null;coverShow='pending';route='absences';
-  transact('Отсутствие: '+short(teacherName(a.teacherId)),()=>db.absences.push(a));
+function showAbsence(){
+ const targets={
+  teachers:{key:'teacherId',label:'Учителя',records:db.teachers,selected:coverTeacher,
+   reasons:`<optgroup label="Больничный"><option>Больничный</option></optgroup>
+    <optgroup label="Перестановки"><option>Отгул</option></optgroup>
+    <optgroup label="Снятие"><option>Мероприятие</option><option>Поручение</option><option>Командировка</option><option>Другое</option></optgroup>`},
+  classes:{key:'classId',label:'Классы',records:db.classes,selected:coverClass,
+   reasons:'<option>Отсутствие</option><option>Мероприятие</option><option>Экскурсия</option><option>Карантин</option><option>Другое</option>'}
+ };
+ const kinds=Object.keys(targets),initial=coverClass&&!coverTeacher?'classes':'teachers';
+ const lists=kinds.map(kind=>{
+  const target=targets[kind];
+  const records=[...target.records].sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));
+  return `<fieldset class="absence-choices" data-absence-choices="${kind}" ${kind===initial?'':'hidden'}>
+   <legend>${target.label}</legend><div class="absence-choice-list">${records.map(x=>
+    `<label class="absence-choice"><input type="checkbox" value="${h(x.id)}" ${x.id===target.selected?'checked':''}>${h(x.name)}</label>`).join('')||'<p>Список пуст</p>'}</div>
+  </fieldset>`;
+ }).join('');
+ dialog('Добавить отсутствие',`<div class="form-grid">
+  <label class="field">Кого отметить<select id="absence-kind">${kinds.map(kind=>`<option value="${kind}" ${kind===initial?'selected':''}>${targets[kind].label}</option>`).join('')}</select></label>
+  <label class="field">Поиск по списку<input type="search" id="absence-search"></label>
+  <div class="full">${lists}</div>
+  <label class="field">С даты<input type="date" id="absence-start" value="${date}"></label>
+  <label class="field">По дату включительно<input type="date" id="absence-end" value="${date}"></label>
+  <label class="field">С урока<input type="number" id="absence-from" min="1" max="20" value="1"></label>
+  <label class="field">По урок включительно<input type="number" id="absence-to" min="1" max="20" value="8"></label>
+  <label class="field full">Причина<select id="absence-reason">${targets[initial].reasons}</select></label>
+  <label class="field full">Основание / примечание<input id="absence-note" type="text"></label>
+  </div><p class="hint">Номера уроков применяются к каждому дню диапазона. Можно отметить несколько учителей или классов за один раз.</p>
+  <p id="absence-error" role="alert" hidden></p>`,[{text:'Добавить и подобрать замены',class:'primary',action:()=>{
+  const kind=$('#absence-kind').value,{key}=targets[kind];
+  const ids=$$(`[data-absence-choices="${kind}"] input:checked`).map(input=>input.value);
+  const startDate=$('#absence-start').value,endDate=$('#absence-end').value;
+  const startSlot=$('#absence-from').valueAsNumber,endSlot=$('#absence-to').valueAsNumber;
+  const reason=$('#absence-reason').value,note=$('#absence-note').value.trim();
+  const error=$('#absence-error');
+  if(!ids.length||!startDate||!endDate||endDate<startDate||!Number.isInteger(startSlot)||!Number.isInteger(endSlot)||startSlot<1||endSlot>20||endSlot<startSlot){
+   error.textContent=!ids.length?'Выберите хотя бы одного учителя или класс.':'Проверьте даты и номера уроков.';
+   error.hidden=false;return;
+  }
+  const entries=ids.filter(id=>!db.absences.some(a=>
+   a[key]===id&&(a.startDate||a.date)===startDate&&(a.endDate||a.startDate||a.date)===endDate&&
+   (a.startSlot||1)===startSlot&&(a.endSlot||20)===endSlot&&a.reason===reason&&(a.note||'')===note
+  )).map((id,index)=>({id:'absence-'+(crypto.randomUUID?.()||Date.now()+'-'+index),[key]:id,startDate,endDate,startSlot,endSlot,reason,note}));
+  $('#dialog').close();date=startDate;coverTeacher=kind==='teachers'&&ids.length===1?ids[0]:'';
+  coverClass=kind==='classes'&&ids.length===1?ids[0]:'';coverLesson=null;coverShow='pending';route='absences';
+  if(entries.length){
+   const label=entries.length===1?'Отсутствие: '+absenceName(entries[0]):`Отсутствие · ${targets[kind].label.toLowerCase()}: ${entries.length}`;
+   transact(label,()=>db.absences.push(...entries));
+  }else render();
  }}]);
-};
+ const kind=$('#absence-kind'),searchBox=$('#absence-search');
+ function filterChoices(){
+  const query=searchBox.value.trim().toLocaleLowerCase('ru');
+  $$('[data-absence-choices]').forEach(list=>{
+   list.hidden=list.dataset.absenceChoices!==kind.value;
+   list.querySelectorAll('.absence-choice').forEach(label=>label.hidden=!label.textContent.toLocaleLowerCase('ru').includes(query));
+  });
+ }
+ kind.onchange=()=>{searchBox.value='';$('#absence-reason').innerHTML=targets[kind.value].reasons;filterChoices()};
+ searchBox.oninput=filterChoices;
+}
 showRebuild=function(){
  dialog('Пересчет дня · '+fmt(date),`<p>Рассчитать замены отсутствующих учителей и заполнить освободившиеся окна для ${selected().length} выбранных классов.</p><div class="optimizer-options"><label class="checkbox-line"><input id="opt-related" type="checkbox" checked>Учитывать преподавателей смежных предметов</label><label class="checkbox-line"><input id="opt-cancel" type="checkbox">Отменять без замены, если подходящего учителя нет</label><label class="checkbox-line"><input id="opt-compact" type="checkbox" checked>Уплотнить день: перенести поздние уроки в окна</label><label class="checkbox-line"><input id="opt-pull" type="checkbox">При необходимости брать последний урок следующих дней этой недели</label></div><p class="hint">Сначала преподаватели этого предмета, затем смежного. Занятые и отсутствующие исключаются. Подгруппы и спарки переносятся блоком, закрепленные уроки сохраняются. Урок со следующего дня переносится только с края расписания, поэтому нового окна в будущем дне не возникает. Перед применением показывается весь список изменений.</p>`,[{text:'Рассчитать предложения',class:'primary',action:()=>{
   const result=E.optimize(db,date,{classIds:selected().map(c=>c.id),allowRelated:$('#opt-related').checked,cancelUnresolved:$('#opt-cancel').checked,compact:$('#opt-compact').checked,pullForward:$('#opt-pull').checked});
@@ -233,8 +293,8 @@ function monthRows(m){
  const lessons=E.effective(db).filter(l=>l.date.startsWith(m)&&!l.parked);
  const original=new Map(db.lessons.map(l=>[l.id,l]));
  return db.teachers.map(t=>{
-  const absent=db.lessons.filter(l=>l.date.startsWith(m)&&l.teacherId===t.id&&E.absenceFor(l,db));
-  return {teacher:t.name,absenceLessons:absent.length,cancelled:lessons.filter(l=>l.cancelled&&original.get(l.id)?.teacherId===t.id).length,received:lessons.filter(l=>!l.cancelled&&l.teacherId===t.id&&original.get(l.id)?.teacherId!==t.id&&original.has(l.id)).length,covered:lessons.filter(l=>!l.cancelled&&original.get(l.id)?.teacherId===t.id&&l.teacherId!==t.id).length,unresolved:lessons.filter(l=>!l.cancelled&&l.teacherId===t.id&&E.absenceFor(l,db)).length};
+  const absent=db.lessons.filter(l=>l.date.startsWith(m)&&l.teacherId===t.id&&E.absencesFor(l,db).some(a=>a.teacherId===t.id));
+  return {teacher:t.name,absenceLessons:absent.length,cancelled:lessons.filter(l=>l.cancelled&&original.get(l.id)?.teacherId===t.id).length,received:lessons.filter(l=>!l.cancelled&&l.teacherId===t.id&&original.get(l.id)?.teacherId!==t.id&&original.has(l.id)).length,covered:lessons.filter(l=>!l.cancelled&&original.get(l.id)?.teacherId===t.id&&l.teacherId!==t.id).length,unresolved:lessons.filter(l=>!l.cancelled&&l.teacherId===t.id&&!E.classAbsenceFor(l,db)&&E.absenceFor(l,db)).length};
  }).filter(x=>x.absenceLessons||x.cancelled||x.received||x.covered||x.unresolved);
 }
 function reportTable(rows){return `<table class="data-table"><thead><tr><th>Учитель</th><th>Уроков отсутствия</th><th>Отменено</th><th>Заменил коллегу</th><th>Замещено у него</th><th>Не решено</th></tr></thead><tbody>${rows.map(x=>`<tr><td>${h(x.teacher)}</td><td>${x.absenceLessons}</td><td>${x.cancelled}</td><td>${x.received}</td><td>${x.covered}</td><td>${x.unresolved}</td></tr>`).join('')}</tbody></table>`}
@@ -261,7 +321,7 @@ $('#file').onchange=async e=>{
   const next=normalize(JSON.parse(await f.text()));
   dialog('Заменить рабочую базу?',`<p>Файл «${h(f.name)}»: ${next.classes.length} классов, ${next.lessons.length} записей. Он заменит текущую рабочую базу в этой области. Перед заменой сохраните резервную копию.</p>`,[{text:'Резервная копия текущей базы',action:save},{text:'Импортировать',class:'primary',action:()=>{
    $('#dialog').close();db=next;settings={...settings,...db.preferences,labels:db.preferences?.labels||{}};
-   selectedClasses=null;classFilter='';teacherFilter='';grade='all';coverLesson=null;coverTeacher='';selectedLesson=null;
+   selectedClasses=null;classFilter='';teacherFilter='';grade='all';coverLesson=null;coverTeacher='';coverClass='';selectedLesson=null;
    date=db.lessons.some(l=>l.date===date)?date:db.lessons[0]?.date||date;fingerprint='';dirty=true;render();
   }}]);
  }catch(e){message('Импорт не выполнен: '+e.message)}

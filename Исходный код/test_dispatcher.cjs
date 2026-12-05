@@ -16,6 +16,16 @@ d=db();d.lessons[1].teacherId='t2';assert.throws(()=>E.transfer(d,'a','2026-09-2
 d=db();d.overrides.a={cancelled:true};out=E.optimize(d,'2026-09-21',{compact:true});assert(out.patches.some(x=>x.id==='b'&&x.after.slot===1));assert.equal(out.errors.length,0);
 d=db();d.lessons[0].groupName='1';d.lessons.push({...d.lessons[0],id:'a2',groupName:'2',teacherId:'t3'});swap=E.transfer(d,'a','2026-09-21',2);assert.equal(swap.length,3);assert.equal(swap.filter(x=>x.after.slot===2).length,2);
 const real=JSON.parse(fs.readFileSync('./seed.json'));
+d=db();
+d.absences=[{id:'class-absence',classId:'c1',startDate:'2026-09-21',endDate:'2026-09-21',startSlot:1,endSlot:1}];
+assert.equal(E.absenceFor(d.lessons[0],d).id,'class-absence');
+assert(!E.absenceFor(d.lessons[1],d));
+assert(!E.absenceFor(d.lessons[2],d));
+assert.deepEqual(E.candidates(d.lessons[0],d),[]);
+assert.equal(E.candidates(d.lessons[2],d).find(c=>c.teacher.id==='t1').busy,false);
+assert.deepEqual(E.optimize(d,'2026-09-21',{cancelUnresolved:true}).patches,[]);
+const movedIntoAbsence={id:'b',before:d.lessons[1],after:{...d.lessons[1],slot:1}};
+assert(E.newIssues(d,[movedIntoAbsence]).some(issue=>issue.kind==='Класс отмечен отсутствующим'));
 real.overrides={};real.absences=[];const timed=Date.now();
 out=E.optimize(real,'2026-09-21',{compact:true});assert.equal(out.errors.length,0);
 console.log({tests:'passed',realRecalculationMs:Date.now()-timed,realMoves:out.patches.length,unresolved:out.unresolved.length});

@@ -14,10 +14,11 @@
   const parked=l.parked&&l.parkingArea==='side';
   if(!parked&&!l.suspended)return null;
   if(parked&&Object.hasOwn(labels,l.reserveCategory))return l.reserveCategory;
-  const absence=E.absenceFor(parked?{...l,parked:false}:l,db);
+  const absences=E.absencesFor(parked?{...l,parked:false}:l,db).filter(a=>parked||!E.absenceAcknowledged(l,a));
+  const absence=absences.findLast(a=>a.classId)||absences.at(-1);
   const reason=String(absence?.reason||'').trim().toLocaleLowerCase('ru');
   if(reason.startsWith('больничный'))return 'sick';
-  if(reason.startsWith('отгул'))return 'leave';
+  if(reason.startsWith('отгул'))return 'moves';
   return 'removed';
  }
  const weekRange=date=>[SM.monday(date),SM.add(SM.monday(date),6)];
@@ -100,8 +101,7 @@ function studioDiscardReserve(){
  if(!studioReserveActive()||!studioPick?.fromReserve)return;
  const picked=studioRows.find(l=>l.id===studioPick.id);
  if(!picked||!StudioReserve.category(picked,studioWork))return;
- const detail=studioBrief(picked)+' · '+fmt(picked.date)+' · урок '+picked.slot;
- studioConfirmReserveDiscard('Удалить урок из резерва?',`<p>${h(detail)}</p>`,[picked],picked.date);
+ studioDiscardReserveLessons([picked],picked.date);
 }
 function studioResetReserve(scope){
  const label=scope==='week'?'Сброс резерва за текущую неделю':'Сброс резерва за все недели';
@@ -117,12 +117,16 @@ function studioConfirmReserveDiscard(title,description,lessons,editDate){
  dialog(title,description+(count?`<p>Карточек к удалению: <strong>${count}</strong>. Удаление нельзя отменить. Повторяющееся расписание сохраняется.</p>`:''),[
   {text:count?'Отмена':'Закрыть',action:()=>$('#dialog').close()},
   ...(count?[{text:'Удалить безвозвратно',class:'danger',action:()=>{
-   // Keep the deletion outside the edit history, including earlier parking entries.
-   db.discardedReserveIds=StudioReserve.discardedIds(db,lessons);
-   studioRedo=[];
-   studioLastEditDate=editDate;studioLastEditPeriod='weeks';
    $('#dialog').close();
-   dirty=true;render();message('Удалено из правого резерва: '+count+'.');
+   studioDiscardReserveLessons(lessons,editDate);
   }}]:[])
  ]);
+}
+function studioDiscardReserveLessons(lessons,editDate){
+ studioCancel();
+ // Keep deletion outside the edit history, including earlier parking entries.
+ db.discardedReserveIds=StudioReserve.discardedIds(db,lessons);
+ studioRedo=[];
+ studioLastEditDate=editDate;studioLastEditPeriod='weeks';
+ dirty=true;render();message('Удалено из правого резерва: '+lessons.length+'.');
 }
