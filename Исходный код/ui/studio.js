@@ -33,9 +33,29 @@ transact=function(label,fn,scope=studioHistoryScope()){
  db.history.push(entry);if(db.history.length>200)db.history.splice(0,db.history.length-200);
  dirty=true;render();message(label+'.');
 };
+function studioHistoryCollision(next,entry){
+ const [,period]=typeof entry.scope==='string'?entry.scope.split(':'):[];
+ if(!['base','weeks'].includes(period))return false;
+ const order=studioHistoryOrder.get(entry);
+ const later=db.history.filter(action=>action!==entry&&typeof action.scope==='string'&&action.scope.startsWith(`schedule:${period}:`)&&
+  (!studioHistoryOrder.has(action)||studioHistoryOrder.get(action)>order));
+ const edited=new Set(later.flatMap(action=>(action.changes||[]).filter(change=>
+  ['baseSchedule.lessons','overrides','extraLessons'].includes(change.key)).map(change=>change.id)));
+ if(!edited.size)return false;
+ const source={...db,preferences:settings};
+ const current=period==='base'?studioBaseContext(source):source;
+ const target=period==='base'?studioBaseContext(next):next;
+ const dates=new Set([current,target].flatMap(source=>E.effectiveRows(source).filter(l=>edited.has(l.id)).map(l=>l.date)));
+ const collisionKeys=source=>new Set([...dates].flatMap(day=>E.conflicts(source,E.effectiveBetween(source,day,day))
+  .filter(issue=>issue.lessonIds.length>1&&issue.lessonIds.some(id=>edited.has(id)))
+  .map(issue=>JSON.stringify([issue.date,issue.kind,[...issue.lessonIds].sort()]))));
+ const existing=collisionKeys(current);
+ return [...collisionKeys(target)].some(key=>!existing.has(key));
+}
 function studioRestore(entry,side){
  const next={...db,preferences:settings};
  if(!ProjectModel.restoreHistory(next,entry,side)){message('Действие связано с более поздним изменением. Сначала отмените связанное изменение.');return false}
+ if(studioHistoryCollision(next,entry)){message('Это действие создаст пересечение с более поздним изменением расписания.');return false}
  Object.assign(db,next);settings=db.preferences;
  return true;
 }
@@ -114,9 +134,12 @@ function studioRowFactor(entity,type){
  return type==='classes'&&entity.name==='10а'?1.7:type==='classes'&&entity.name==='11'?2.25:1;
 }
 selected=function(){return db.classes.filter(c=>!selectedClasses||selectedClasses.has(c.id))};
+function studioBaseContext(source){
+ return {...source,basePreview:true,baseSchedule:null,lessons:SM.template(source),overrides:{},extraLessons:[],absences:[],calendar:[]};
+}
 function studioContext(){
- if(studioPeriod==='base')return {...db,basePreview:true,baseSchedule:null,lessons:SM.template(db),overrides:{},extraLessons:[],absences:[],calendar:[]};
- return {...db,preferences:settings};
+ const source={...db,preferences:settings};
+ return studioPeriod==='base'?studioBaseContext(source):source;
 }
 function studioRoomPosition(l){return [l.teacherId,l.classId,l.date,l.slot,!!l.cancelled,!!l.parked,!!l.suspended,l.cycleWeeks,l.cyclePhase].join('|')}
 function studioApply(label,patches,forced=false,carryId=null,roomOnly=false){
