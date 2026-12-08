@@ -10,7 +10,7 @@ titles.data=['База и резервные копии','Автоматичес
 document.querySelector('.sidebar-bottom').innerHTML='<strong>Рабочая база школы</strong><p>Автосохранение включено после подключения. ВШ не изменяется.</p><button id="theme-v2" class="text-button">Светлая / темная</button>';
 $('#theme-v2').onclick=()=>{theme=theme==='dark'?'light':'dark';document.documentElement.dataset.theme=theme};
 $('.brand small').textContent='ДИСПЕТЧЕР РАСПИСАНИЯ';
-$('#save-file').textContent='Резервная копия';$('#open-file').textContent='Импорт';
+$('#save-file').textContent='Резервная копия';
 $('.topbar').insertAdjacentHTML('beforeend','<button id="retry-save" hidden>Повторить сохранение</button>');
 $('#retry-save').onclick=()=>persist();
 $('footer').innerHTML='<span>Параллель 2 · Рабочая копия школы</span><span>Без записи в ВШ · Отсутствия и замены</span>';

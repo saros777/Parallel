@@ -5,6 +5,9 @@ const projectNative=()=>window.DESKTOP?.native?window.go?.main?.DesktopBridge||n
 function projectTitle(){
  const name=projectInfo?.name||'Без названия.parallel';
  $('#project-name').textContent=(projectModified?'● ':'')+name;$('#project-name').title=projectInfo?.path||'Новое расписание — выберите файл при сохранении';
+ const path=projectInfo?.path;
+ $('#save-file').title=path&&/\.parallel$/i.test(path)?'Сохранить в '+path:'Выбрать файл расписания .parallel';
+ $('#save-state').title='Автокопия для восстановления хранится отдельно от файла расписания';
  document.title=(projectModified?'* ':'')+name+' — Параллель';window.runtime?.WindowSetTitle?.(document.title);
 }
 window.parallelProjectChanged=()=>{if(!loading){projectModified=true;projectSerial++;projectTitle()}};
@@ -12,7 +15,7 @@ function projectSetInfo(info){projectInfo=info;if(projectInfo&&!projectInfo.path
 const projectStatusBefore=renderStatus;
 renderStatus=function(){projectStatusBefore();if(connected&&!loading&&!saving&&!dirty&&!saveError)$('#save-state').textContent=projectModified?'Автокопия · '+lastSaved:'Файл сохранён'};
 $('.top-actions').insertAdjacentHTML('afterbegin','<button id="project-menu-button" aria-haspopup="menu" aria-expanded="false">Файл ▾</button><span id="project-name"></span>');
-$('#open-file').textContent='Открыть';$('#save-file').textContent='Сохранить';$('#file').accept='.parallel,.json';
+$('#save-file').textContent='Сохранить';$('#file').accept='.parallel,.json';
 function projectCloseMenu(){projectMenu?.remove();projectMenu=null;$('#project-menu-button').setAttribute('aria-expanded','false')}
 $('#project-menu-button').onclick=e=>{
  e.stopPropagation();if(projectMenu){projectCloseMenu();return}
@@ -120,7 +123,7 @@ async function projectNew(){
   }catch(e){$('#project-new-error').textContent=e.message||String(e)}finally{submitting=false;release()}}}]);});
  }catch(e){message(e.message||String(e))}});
 }
-$('#open-file').onclick=()=>projectOpen();$('#save-file').onclick=()=>projectSave();
+$('#save-file').onclick=()=>projectSave();
 if(projectNative())$('#exit-application').onclick=()=>window.parallelClose();
 $('#file').onchange=async e=>{
  const file=e.target.files[0];if(!file)return;

@@ -281,7 +281,7 @@ function buildPrint(dt,ids,n){
  }
  $('#print-root').innerHTML=out;
 }
-$('#open-file').onclick=()=>$('#file').click();$('#save-file').onclick=save;
+$('#save-file').onclick=save;
 $('#file').onchange=async e=>{
  const f=e.target.files[0];if(!f)return;
  try{
