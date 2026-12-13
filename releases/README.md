@@ -1,14 +1,14 @@
-# Параллель 5.4.39 — установщик, исходники и файл расписания
+# Параллель 5.4.40 — установщик, исходники и файл расписания
 
-Файлы находятся в ветке `codex/parallel-5.4-files`, папке `releases/5.4.39`:
+Файлы находятся в ветке `codex/parallel-5.4-files`, папке `releases/5.4.40`:
 
-- `Parallel-5.4.39-Portable.zip` — один архив для Windows 10/11 на x64 и Arm64;
-- `Parallel-5.4.39-x64.msi` — установщик Windows 10/11 x64;
-- `Parallel-5.4.39-Browser-Extension.zip` — отдельная копия расширения для фото в MAX Web и Telegram Web;
-- `Parallel-5.4.39-Source.zip` — весь проект с зависимостями и сборкой;
-- `Parallel-5.4.39-School.parallel` — исходное школьное расписание отдельным документом;
-- `Parallel-5.4.39-Verification.json` — результаты Windows-проверки и время запуска;
-- `Parallel-5.4.39-SHA256.txt` — контрольные суммы.
+- `Parallel-5.4.40-Portable.zip` — один архив для Windows 10/11 на x64 и Arm64;
+- `Parallel-5.4.40-x64.msi` — установщик Windows 10/11 x64;
+- `Parallel-5.4.40-Browser-Extension.zip` — отдельная копия расширения для фото в MAX Web и Telegram Web;
+- `Parallel-5.4.40-Source.zip` — весь проект с зависимостями и сборкой;
+- `Parallel-5.4.40-School.parallel` — исходное школьное расписание отдельным документом;
+- `Parallel-5.4.40-Verification.json` — результаты Windows-проверки и время запуска;
+- `Parallel-5.4.40-SHA256.txt` — контрольные суммы.
 
 Для запуска без установки распакуйте ZIP целиком. Откройте `Parallel.exe` на Windows x64, а на Windows Arm64 — `Parallel-Arm64.exe`. Если WebView2 ещё отсутствует, для его установки потребуется интернет.
 

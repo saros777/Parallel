@@ -1,0 +1,157 @@
+/* Cloud documents share the ordinary project save and recovery flow. */
+async function showYandexDisk(){
+ const native=projectNative();
+ if(!native||projectBusy||$('#dialog').open)return;
+ let connection,projects=[],versions=[];
+ let listRequest=0,versionRequest=0;
+ const active=()=>!!$('#yandex-disk')&&$('#dialog').open;
+ const label=(text,value)=>`<option value="${h(value)}">${h(text)}</option>`;
+ const fail=error=>{if(active())$('#yandex-status').textContent=error.message||String(error)};
+ const close={text:'Закрыть',action:()=>$('#dialog').close()};
+ try{connection=await native.YandexConnectionStatus()}catch(error){message(error.message||String(error));return}
+ if($('#dialog').open||projectBusy)return;
+ renderCloudDialog();
+
+ function renderCloudDialog(){
+  const connected=connection.connected,pending=connection.pending;
+  const defaultName=projectInfo?.name&&projectInfo.name!=='Без названия.parallel'?projectInfo.name.replace(/\.parallel$/i,''):db.meta.projectName||'Расписание';
+  const identity=connection.login?'Аккаунт · '+connection.login:'Яндекс ID подключён';
+  dialog('Яндекс Диск',`<div id="yandex-disk">${connected?`
+   <div class="yandex-account"><strong>${h(identity)}</strong><button id="yandex-sign-out">Выйти</button></div>
+   <section class="yandex-section">
+    <h3>Открыть расписание</h3>
+    <div class="form-grid"><label class="field">Расписание<select id="yandex-project" disabled aria-label="Облачное расписание"></select></label>
+     <label class="field">Версия<select id="yandex-version" disabled></select></label></div>
+    <p id="yandex-versions-note" class="hint" hidden></p>
+    <div class="yandex-actions"><button id="yandex-open" class="primary" disabled>Открыть с Диска</button><button id="yandex-refresh">Обновить список</button></div>
+   </section>
+   <section class="yandex-section">
+    <h3>Новое облачное расписание</h3>
+    <label class="field">Название<input id="yandex-name" maxlength="80" value="${h(defaultName)}"></label>
+    <div class="yandex-actions"><button id="yandex-copy">Сохранить текущее расписание на Диск</button></div>
+   </section>`:`
+   <p>Войдите в Яндекс ID, чтобы сохранять и открывать расписания на других компьютерах.</p>
+   <label class="field">Client ID приложения из Яндекс OAuth<input id="yandex-client" type="text" maxlength="128" value="${h(connection.clientId||'')}" autocomplete="off" spellcheck="false"></label>
+   <details class="yandex-oauth-details"><summary>Настройки регистрации приложения</summary>
+    <p>Адрес возврата <code>http://127.0.0.1:42179/oauth/callback</code></p>
+    <p>Разрешения <code>cloud_api:disk.app_folder</code> и <code>login:info</code></p>
+    <button id="yandex-settings">Открыть Яндекс OAuth</button>
+    <label class="field">Client Secret, если требуется вашей регистрацией<input id="yandex-secret" type="password" maxlength="128" autocomplete="off" spellcheck="false"></label>
+   </details>`}
+   <p id="yandex-status" role="status">${h(pending?'Завершите вход в браузере.':connection.error||'')}</p>
+   </div>`,[close,...connected?[]:[{text:pending?'Отменить вход':'Войти через Яндекс ID',class:'primary',action:loginAction}]]);
+  if(connected){
+   const project=$('#yandex-project'),version=$('#yandex-version');
+   project.onchange=()=>loadVersions(project.value);
+   version.onchange=()=>updateVersionNote();
+   $('#yandex-refresh').onclick=()=>loadProjects(project.value);
+   $('#yandex-open').onclick=()=>openCloudProject(project.value,version.value);
+   $('#yandex-copy').onclick=saveCopy;
+   $('#yandex-sign-out').onclick=signOut;
+   loadProjects(projectInfo?.cloudProject);
+  }else{
+   $('#yandex-settings').onclick=async()=>{try{await native.OpenYandexOAuthSettings()}catch(error){fail(error)}};
+   if(pending)watchSignIn();
+  }
+ }
+ async function loginAction(){
+  const root=$('#yandex-disk'),button=$('#dialog-action-1');
+  button.disabled=true;
+  try{
+   if(connection.pending)await native.SignOutYandex();
+   else await native.SignInYandex($('#yandex-client').value,$('#yandex-secret').value);
+   connection=await native.YandexConnectionStatus();
+   if(root.isConnected&&active()){
+    if(!connection.clientId)connection.clientId=root.querySelector('#yandex-client')?.value||'';
+    renderCloudDialog();
+   }
+  }catch(error){if(root.isConnected){fail(error);button.disabled=false}}
+ }
+ function watchSignIn(){
+  const root=$('#yandex-disk');
+  setTimeout(async()=>{
+   if(!root.isConnected||!active())return;
+   try{
+    const status=await native.YandexConnectionStatus();
+    if(!root.isConnected||!active())return;
+    if(status.pending){watchSignIn();return}
+    connection={...status,clientId:status.clientId||$('#yandex-client').value};
+    renderCloudDialog();
+   }catch(error){fail(error)}
+  },750);
+ }
+ async function signOut(){
+  const release=projectHoldDialog();
+  try{await native.SignOutYandex();connection=await native.YandexConnectionStatus();renderCloudDialog()}
+  catch(error){fail(error)}
+  finally{release()}
+ }
+ async function loadProjects(preferred){
+  const request=++listRequest,root=$('#yandex-disk'),select=$('#yandex-project');
+  versionRequest++;select.disabled=true;$('#yandex-version').disabled=true;$('#yandex-open').disabled=true;
+  $('#yandex-status').textContent='Читаю список с Яндекс Диска…';
+  try{
+   const result=await native.YandexProjects();
+   if(request!==listRequest||!root.isConnected||!active())return;
+   projects=result||[];
+   select.innerHTML=projects.map(p=>label(p.name,p.name)).join('')||label('Расписаний пока нет','');
+   if(projects.some(p=>p.name===preferred))select.value=preferred;
+   select.disabled=!projects.length;
+   await loadVersions(select.value);
+  }catch(error){if(request===listRequest&&root.isConnected)fail(error)}
+ }
+ async function loadVersions(name){
+  const request=++versionRequest,root=$('#yandex-disk'),select=$('#yandex-version');
+  versions=[];select.innerHTML='';select.disabled=true;$('#yandex-open').disabled=true;updateVersionNote();
+  if(!name){$('#yandex-status').textContent='';return}
+  $('#yandex-status').textContent='Читаю версии…';
+  try{
+   const result=await native.YandexVersions(name);
+   if(request!==versionRequest||!root.isConnected||!active())return;
+   versions=result||[];
+   const formatter=new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'medium'});
+   select.innerHTML=versions.map((v,index)=>{
+    const time=new Date(v.created);
+    const timestamp=Number.isFinite(time.getTime())&&time.getFullYear()>1?formatter.format(time):'Дата неизвестна';
+    return label(`${timestamp} · ${v.tip?'Актуальная':'Предыдущая'} версия ${index+1}`,v.file);
+   }).join('')||label('Версий пока нет','');
+   select.disabled=!versions.length;$('#yandex-open').disabled=!versions.length;
+   $('#yandex-status').textContent='';updateVersionNote();
+  }catch(error){if(request===versionRequest&&root.isConnected)fail(error)}
+ }
+ function updateVersionNote(){
+  const note=$('#yandex-versions-note'),selected=versions.find(v=>v.file===$('#yandex-version').value);
+  const branches=versions.filter(v=>v.tip).length>1;
+  note.hidden=!branches&&(!selected||selected.tip);
+  note.textContent=branches?'На Диске есть несколько параллельно сохранённых версий. Выберите нужную. Её можно сохранить под новым названием.':
+   'Открытую предыдущую версию можно сохранить под новым названием.';
+ }
+ async function openCloudProject(name,version){
+  if(!name||!version)return;
+  $('#dialog').close();
+  await projectTask(async()=>{
+   try{
+    await projectFlush();if(!await projectConfirm())return;
+    const selected=await native.ReadYandexProject(name,version);
+    const next=normalize(JSON.parse(await ParallelWire.decode(selected.content)));
+    const info=await native.ActivateProject(selected.token);
+    projectAdopt(next,info);message('Открыто с Яндекс Диска · '+info.name);
+   }catch(error){message('Не удалось открыть с Яндекс Диска. '+(error.message||error))}
+  });
+ }
+ async function saveCopy(){
+  const name=$('#yandex-name').value.trim();
+  if(!name){fail('Введите название расписания');return}
+  const release=projectHoldDialog();
+  try{
+   $('#yandex-status').textContent='Сохраняю на Яндекс Диск…';
+   await projectTask(async()=>{
+    await projectFlush();
+    const info=await native.SaveYandexCopy(name);
+    projectSetInfo(info);$('#dialog').close();
+    message(info.cloudWarning||'Сохранено на Яндекс Диске · '+info.name);
+   });
+  }catch(error){fail(error)}
+  finally{release()}
+ }
+}

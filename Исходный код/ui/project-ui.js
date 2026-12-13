@@ -4,26 +4,27 @@ let projectInfo=null,projectModified=false,projectBusy=false,projectMenu=null,pr
 const projectNative=()=>window.DESKTOP?.native?window.go?.main?.DesktopBridge||null:null;
 function projectTitle(){
  const name=projectInfo?.name||'Без названия.parallel';
- $('#project-name').textContent=(projectModified?'● ':'')+name;$('#project-name').title=projectInfo?.path||'Новое расписание — выберите файл при сохранении';
+ $('#project-name').textContent=(projectModified?'● ':'')+name;$('#project-name').title=projectInfo?.cloud?'Яндекс Диск · '+name:projectInfo?.path||'Новое расписание — выберите файл при сохранении';
  const path=projectInfo?.path;
- $('#save-file').title=path&&/\.parallel$/i.test(path)?'Сохранить в '+path:'Выбрать файл расписания .parallel';
+ $('#save-file').title=projectInfo?.cloud?'Сохранить на Яндекс Диске':path&&/\.parallel$/i.test(path)?'Сохранить в '+path:'Выбрать файл расписания .parallel';
  $('#save-state').title='Автокопия для восстановления хранится отдельно от файла расписания';
  document.title=(projectModified?'* ':'')+name+' — Параллель';window.runtime?.WindowSetTitle?.(document.title);
 }
 window.parallelProjectChanged=()=>{if(!loading){projectModified=true;projectSerial++;projectTitle()}};
-function projectSetInfo(info){projectInfo=info;if(projectInfo&&!projectInfo.path&&db?.meta?.projectName)projectInfo.name=db.meta.projectName+'.parallel';projectModified=!!info?.modified;projectTitle();if(!loading)renderStatus()}
+function projectSetInfo(info){projectInfo=info;if(projectInfo&&!projectInfo.path&&!projectInfo.cloud&&db?.meta?.projectName)projectInfo.name=db.meta.projectName+'.parallel';projectModified=!!info?.modified;projectTitle();if(!loading)renderStatus()}
 const projectStatusBefore=renderStatus;
-renderStatus=function(){projectStatusBefore();if(connected&&!loading&&!saving&&!dirty&&!saveError)$('#save-state').textContent=projectModified?'Автокопия · '+lastSaved:'Файл сохранён'};
+renderStatus=function(){projectStatusBefore();if(connected&&!loading&&!saving&&!dirty&&!saveError)$('#save-state').textContent=projectModified?'Автокопия · '+lastSaved:projectInfo?.cloud?'Сохранено на Яндекс Диске':'Файл сохранён'};
 $('.top-actions').insertAdjacentHTML('afterbegin','<button id="project-menu-button" aria-haspopup="menu" aria-expanded="false">Файл ▾</button><span id="project-name"></span>');
 $('#save-file').textContent='Сохранить';$('#file').accept='.parallel,.json';
 function projectCloseMenu(){projectMenu?.remove();projectMenu=null;$('#project-menu-button').setAttribute('aria-expanded','false')}
 $('#project-menu-button').onclick=e=>{
  e.stopPropagation();if(projectMenu){projectCloseMenu();return}
  const actions=[['new','Новое расписание','Ctrl+N'],['open','Открыть…','Ctrl+O'],['save','Сохранить','Ctrl+S'],['saveas','Сохранить как…','Ctrl+Shift+S'],['import','Импорт таблицы…',''],['export','Экспорт таблиц…','']];
+ if(projectNative()?.YandexConnectionStatus)actions.splice(4,0,['yandex','Яндекс Диск…','']);
  projectMenu=document.createElement('div');projectMenu.id='project-menu';projectMenu.setAttribute('role','menu');
  projectMenu.innerHTML=actions.map(([id,text,key])=>`<button role="menuitem" data-project-command="${id}">${text}<small>${key}</small></button>`).join('')+(projectInfo?.recent?.length?'<hr><strong>Последние расписания</strong>'+projectInfo.recent.map((p,i)=>`<button role="menuitem" data-project-recent="${i}" title="${h(p)}">${h(p.split(/[\\/]/).at(-1))}</button>`).join(''):'');
  document.body.append(projectMenu);const rect=e.currentTarget.getBoundingClientRect();projectMenu.style.left=Math.max(6,Math.min(innerWidth-300,rect.left))+'px';projectMenu.style.top=(rect.bottom+4)+'px';$('#project-menu-button').setAttribute('aria-expanded','true');
- projectMenu.querySelectorAll('[data-project-command]').forEach(b=>b.onclick=()=>{const command=b.dataset.projectCommand;projectCloseMenu();({new:projectNew,open:projectOpen,save:()=>projectSave(),saveas:()=>projectSave(true),import:projectImportTable,export:projectExportTable})[command]()});
+ projectMenu.querySelectorAll('[data-project-command]').forEach(b=>b.onclick=()=>{const command=b.dataset.projectCommand;projectCloseMenu();({new:projectNew,open:projectOpen,save:()=>projectSave(),saveas:()=>projectSave(true),import:projectImportTable,export:projectExportTable,yandex:showYandexDisk})[command]()});
  projectMenu.querySelectorAll('[data-project-recent]').forEach(b=>b.onclick=()=>{const i=+b.dataset.projectRecent;projectCloseMenu();projectOpen(i)});
 };
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('#project-menu,#project-menu-button'))projectCloseMenu()});
@@ -74,7 +75,7 @@ async function projectSave(saveAs=false){return projectTask(()=>projectSaveInter
 async function projectSaveInternal(saveAs=false){
  try{
   await projectFlush();const serial=projectSerial,native=projectNative();
-  if(native){const info=await native.SaveProject(saveAs);if(info.cancelled)return false;projectSetInfo(info);message('Расписание сохранено: '+info.path)}
+  if(native){const info=await native.SaveProject(saveAs);if(info.cancelled)return false;projectSetInfo(info);message(info.cloudWarning||(info.cloud?'Сохранено на Яндекс Диске · '+info.name:'Расписание сохранено · '+info.path))}
   else{db.preferences=settings;const r=await fetch('/api/project/write',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:db})}),result=await r.json();if(!r.ok)throw Error(result.error);await download((db.meta.projectName||'Расписание')+'.parallel',ParallelWire.fromBase64(result.data),'application/x-parallel-schedule');projectModified=false;projectTitle()}
   if(serial!==projectSerial||dirty||saving){projectModified=true;projectTitle()}
   return true;

@@ -31,6 +31,8 @@ type DesktopBridge struct {
 	store           *Store
 	projectMu       sync.Mutex
 	maxMu           sync.Mutex
+	yandexMu        sync.Mutex
+	yandex          yandexConnection
 	chatDraftMu     sync.Mutex
 	chatExtensionMu sync.Mutex
 	projectSession  projectSession

@@ -30,3 +30,11 @@
 #view>.table-wrap,.teacher-detail>.table-wrap{display:block;width:fit-content;max-width:100%;overflow:auto}
 .directory-editor-table,.teacher-detail .teacher-course-table{width:max-content!important;max-width:100%;table-layout:auto!important}
 .directory-editor-table th,.directory-editor-table td,.teacher-course-table th,.teacher-course-table td{width:auto!important;white-space:nowrap;padding:7px 9px}
+
+.yandex-account{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.yandex-section{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+.yandex-section h3{margin:0 0 8px}
+.yandex-actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.yandex-oauth-details{margin:12px 0}
+.yandex-oauth-details .field{margin-top:8px}
+#yandex-status:empty{display:none}
