@@ -63,7 +63,8 @@ async function showYandexDisk(){
    connection=await native.YandexConnectionStatus();
    if(root.isConnected&&active()){
     if(!connection.clientId)connection.clientId=root.querySelector('#yandex-client')?.value||'';
-    renderCloudDialog();
+    if(connection.connected&&await resumeYandexProject(root))return;
+    if(root.isConnected&&active())renderCloudDialog();
    }
   }catch(error){if(root.isConnected){fail(error);button.disabled=false}}
  }

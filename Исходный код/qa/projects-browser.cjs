@@ -23,7 +23,7 @@ const binary=path.resolve(process.argv[2]||''),temp=fs.mkdtempSync(path.join(os.
  await p.locator('#studio-undo').click();assert.equal(await p.evaluate(()=>SM.template(db).filter(l=>!l.cancelled&&l.parked).length),4);
  const small=await download(()=>p.locator('#save-file').click(),path.join(temp,'small.parallel'));assert(small.length<100000,'weekly project contains redundant annual rows');await p.waitForFunction(()=>!projectBusy&&!projectModified);
  // File save/open is independent of the process recovery copy.
- await p.locator('#file').setInputFiles(saved);await p.waitForFunction(n=>db.lessons.length===n,originalLessons);await p.evaluate(()=>projectFlush());assert.equal(await p.evaluate(()=>db.classes.length),25);
+ await p.locator('#file').setInputFiles(saved);await p.waitForFunction(n=>db.lessons.length===n&&db.classes.length===25&&!projectBusy,originalLessons);await p.evaluate(()=>projectFlush());assert.equal(await p.evaluate(()=>db.classes.length),25);
  // Restore the small document for a multi-sheet Excel export/import round trip.
  await p.locator('#file').setInputFiles(path.join(temp,'small.parallel'));await p.waitForFunction(()=>db.meta.projectName==='Проверка файлов');await p.evaluate(()=>projectFlush());
  await p.locator('[data-route="data"]').click();await p.locator('#data-table-export').click();for(const checkbox of await p.locator('[data-export-kind]').all())await checkbox.uncheck();for(const k of ['teachers','classes','subjects','courses'])await p.locator(`[data-export-kind="${k}"]`).check();
