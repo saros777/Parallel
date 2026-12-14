@@ -84,11 +84,19 @@ type fakeYandexDisk struct {
 	mu        sync.Mutex
 	dirs      map[string]bool
 	files     map[string][]byte
+	created   map[string]time.Time
+	offline   bool
 	overrides chan struct{}
 	entered   chan struct{}
 }
 
 func (f *fakeYandexDisk) transport(r *http.Request) (*http.Response, error) {
+	f.mu.Lock()
+	offline := f.offline
+	f.mu.Unlock()
+	if offline {
+		return nil, fmt.Errorf("connection lost")
+	}
 	q := r.URL.Query()
 	resource, host := q.Get("path"), r.URL.Hostname()
 	if host == "uploader.disk.yandex.net" || host == "downloader.disk.yandex.ru" {
@@ -114,6 +122,10 @@ func (f *fakeYandexDisk) transport(r *http.Request) (*http.Response, error) {
 				return cloudTestResponse(409, nil)
 			}
 			f.files[resource] = raw
+			if f.created == nil {
+				f.created = map[string]time.Time{}
+			}
+			f.created[resource] = time.Now()
 			return cloudTestResponse(201, nil)
 		}
 		raw, ok := f.files[resource]
@@ -158,7 +170,7 @@ func (f *fakeYandexDisk) transport(r *http.Request) (*http.Response, error) {
 	}
 	for file := range f.files {
 		if name, ok := strings.CutPrefix(file, prefix); ok && !strings.Contains(name, "/") {
-			items = append(items, yandexItem{Name: name, Type: "file"})
+			items = append(items, yandexItem{Name: name, Type: "file", Created: f.created[file]})
 		}
 	}
 	return cloudTestResponse(200, map[string]any{"_embedded": map[string]any{"items": items, "total": len(items)}})
@@ -221,8 +233,8 @@ func TestYandexProjectOnTwoComputers(t *testing.T) {
 		t.Fatal(info, err)
 	}
 	changeName(pc1, "Правки с ПК 1")
-	if _, err = pc1.SaveProject(false); err != errYandexNewVersion || !pc1.ProjectInfo().Modified {
-		t.Fatal("stale save modified the cloud or marked the local work clean", err)
+	if info, err = pc1.SaveProject(false); err != nil || !info.CloudPending || info.Modified || !strings.Contains(info.CloudWarning, errYandexNewVersion.Error()) {
+		t.Fatal("stale save should preserve the local file and report the missing cloud update", info, err)
 	}
 	reopened, err := newDesktopBridge(pc2.dir)
 	if err != nil || !reopened.ProjectInfo().Cloud || reopened.ProjectInfo().Modified {
@@ -230,8 +242,8 @@ func TestYandexProjectOnTwoComputers(t *testing.T) {
 	}
 	pc2.yandex.account.OwnerID = "another-account"
 	changeName(pc2, "Правка из другого Яндекс ID")
-	if _, err = pc2.SaveProject(false); err == nil || len(service.files) != 2 {
-		t.Fatal("wrote to another account", err)
+	if info, err = pc2.SaveProject(false); err != nil || !info.CloudPending || len(service.files) != 2 {
+		t.Fatal("wrote to another account", info, err)
 	}
 	local := filepath.Join(t.TempDir(), "offline.parallel")
 	pc1.savePath = func(string, string) (string, error) { return local, nil }
@@ -241,6 +253,108 @@ func TestYandexProjectOnTwoComputers(t *testing.T) {
 	localState, err := readProjectPath(local)
 	if err != nil || !semanticStateEqual(localState, pc1.store.data.State) {
 		t.Fatal("stale local edits were not preserved", err)
+	}
+}
+
+func TestYandexSaveAndResume(t *testing.T) {
+	service := &fakeYandexDisk{dirs: map[string]bool{}, files: map[string][]byte{}}
+	connect := func(b *DesktopBridge) {
+		b.yandex = yandexConnection{loaded: true, account: cloudTestAccount(), client: &http.Client{Transport: yandexTransport(service.transport)}}
+	}
+	first, second := projectBridge(t), projectBridge(t)
+	connect(first)
+	connect(second)
+	state := first.store.data.State
+	if file := os.Getenv("PARALLEL_QA_CLOUD_PROJECT"); file != "" {
+		var err error
+		state, err = readProjectPath(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := first.NewProject(string(state)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "График школы.parallel")
+	first.savePath = func(string, string) (string, error) { return path, nil }
+	if info, err := first.SaveProject(false); err != nil || info.Path != path || info.CloudProject != "График школы" || info.CloudPending || info.Modified {
+		t.Fatal("normal Save must save both copies", info, err)
+	}
+	resume := func(b *DesktopBridge) ProjectInfo {
+		t.Helper()
+		project, err := b.ResumeYandexProject()
+		if err != nil || project.Token == "" {
+			t.Fatal("latest cloud version was not staged", err)
+		}
+		info, err := b.ActivateProject(project.Token)
+		if err != nil || info.Modified || info.CloudPending {
+			t.Fatal("could not adopt the saved version", info, err)
+		}
+		local, err := readProjectPath(info.Path)
+		if err != nil || !semanticStateEqual(b.store.data.State, local) {
+			t.Fatal("no local copy of the downloaded version", err)
+		}
+		return info
+	}
+	if info := resume(second); info.CloudProject != "График школы" || !semanticStateEqual(second.store.data.State, first.store.data.State) {
+		t.Fatal("first sign-in did not open the school timetable", info)
+	}
+
+	var document map[string]json.RawMessage
+	_ = json.Unmarshal(state, &document)
+	var meta map[string]any
+	_ = json.Unmarshal(document["meta"], &meta)
+	meta["projectName"] = "Исправлено на первом ПК"
+	document["meta"], _ = json.Marshal(meta)
+	updated, _ := json.Marshal(document)
+	if err := first.replaceProjectState(updated); err != nil {
+		t.Fatal(err)
+	}
+	service.offline = true
+	if info, err := first.SaveProject(false); err != nil || !info.CloudPending || info.Modified || info.CloudWarning == "" {
+		t.Fatal("offline Save did not complete locally", info, err)
+	}
+	if local, err := readProjectPath(path); err != nil || !semanticStateEqual(local, updated) {
+		t.Fatal("offline edits are missing from the file", err)
+	}
+	first, err := newDesktopBridge(first.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect(first)
+	service.offline = false
+	if selected, err := first.ResumeYandexProject(); err != nil || selected.Token != "" || !first.ProjectInfo().CloudPending {
+		t.Fatal("startup must keep a pending local save", err)
+	}
+	if info, err := first.SaveProject(false); err != nil || info.CloudPending || info.Modified || len(service.files) != 2 {
+		t.Fatal("offline edits were not uploaded after retry", info, err)
+	}
+	second, err = newDesktopBridge(second.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect(second)
+	if info := resume(second); info.CloudProject != "График школы" || !semanticStateEqual(second.store.data.State, updated) {
+		t.Fatal("restart did not pull the latest timetable", info)
+	}
+	if selected, err := second.ResumeYandexProject(); err != nil || selected.Token != "" {
+		t.Fatal("no reload needed when already current", err)
+	}
+	third := projectBridge(t)
+	connect(third)
+	if _, err := third.SaveYandexCopy("Ещё более новое расписание"); err != nil {
+		t.Fatal(err)
+	}
+	fresh := projectBridge(t)
+	connect(fresh)
+	if info := resume(fresh); info.CloudProject != "Ещё более новое расписание" {
+		t.Fatal("a new computer should prefer the most recently saved timetable", info)
+	}
+	if err := second.replaceProjectState(state); err != nil {
+		t.Fatal(err)
+	}
+	if selected, err := second.ResumeYandexProject(); err != nil || selected.Token != "" || !semanticStateEqual(second.store.data.State, state) {
+		t.Fatal("cloud resume must keep unsaved edits", err)
 	}
 }
 

@@ -76,7 +76,8 @@ async function showYandexDisk(){
     if(!root.isConnected||!active())return;
     if(status.pending){watchSignIn();return}
     connection={...status,clientId:status.clientId||$('#yandex-client').value};
-    renderCloudDialog();
+    if(status.connected&&await resumeYandexProject(root))return;
+    if(root.isConnected&&active())renderCloudDialog();
    }catch(error){fail(error)}
   },750);
  }
@@ -149,9 +150,31 @@ async function showYandexDisk(){
     await projectFlush();
     const info=await native.SaveYandexCopy(name);
     projectSetInfo(info);$('#dialog').close();
-    message(info.cloudWarning||'Сохранено на Яндекс Диске · '+info.name);
+    message(info.cloudWarning||'Сохранено на компьютере и Яндекс Диске · '+info.name);
    });
   }catch(error){fail(error)}
   finally{release()}
+ }
+}
+async function resumeYandexProject(loginDialog=null){
+ const native=projectNative(),infoAtStart=projectInfo,serial=projectSerial;
+ const dialog=$('#dialog'),sameDialog=()=>loginDialog?loginDialog.isConnected&&dialog.open:!dialog.open;
+ if(!native?.ResumeYandexProject||projectBusy||window.parallelClosing||dirty||saving||infoAtStart?.cloudPending||!sameDialog())return false;
+ try{
+  if(loginDialog)$('#yandex-status').textContent='Проверяю последнюю версию на Яндекс Диске…';
+  const selected=await native.ResumeYandexProject();
+  if(!selected.token)return false;
+  const next=normalize(JSON.parse(await ParallelWire.decode(selected.content)));
+  if(projectInfo!==infoAtStart||projectSerial!==serial||dirty||saving||window.parallelClosing||!sameDialog())return false;
+  return await projectTask(async()=>{
+   const info=await native.ActivateProject(selected.token);
+   if(loginDialog?.isConnected)dialog.close();
+   projectAdopt(next,info);
+   message('Открыта актуальная версия с Яндекс Диска · '+info.name);
+   return true;
+  });
+ }catch(error){
+  message('Версия с Яндекс Диска не загружена. '+(error.message||error));
+  return false;
  }
 }

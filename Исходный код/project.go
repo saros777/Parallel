@@ -23,6 +23,7 @@ const maxProjectBytes = 64 << 20
 
 type projectSession struct {
 	Cloud         *yandexDocument `json:"cloud,omitempty"`
+	CloudPending  bool            `json:"cloudPending,omitempty"`
 	Path          string          `json:"path"`
 	SavedRevision int             `json:"savedRevision"`
 	Recent        []string        `json:"recent"`
@@ -30,6 +31,7 @@ type projectSession struct {
 type ProjectInfo struct {
 	Cloud        bool     `json:"cloud,omitempty"`
 	CloudProject string   `json:"cloudProject,omitempty"`
+	CloudPending bool     `json:"cloudPending,omitempty"`
 	CloudWarning string   `json:"cloudWarning,omitempty"`
 	Revision     int      `json:"revision"`
 	Cancelled    bool     `json:"cancelled,omitempty"`
@@ -45,6 +47,7 @@ type ProjectSelection struct {
 }
 type pendingProject struct {
 	cloud       *yandexDocument
+	resumed     bool
 	token, path string
 	state       json.RawMessage
 	revision    int
@@ -189,6 +192,10 @@ func projectHTTP(w http.ResponseWriter, r *http.Request) {
 func (b *DesktopBridge) commitDocument(state json.RawMessage, session projectSession, expected int, replace, clean bool) error {
 	b.store.mu.Lock()
 	defer b.store.mu.Unlock()
+	return b.commitDocumentLocked(state, session, expected, replace, clean)
+}
+
+func (b *DesktopBridge) commitDocumentLocked(state json.RawMessage, session projectSession, expected int, replace, clean bool) error {
 	if b.store.data.Revision != expected {
 		return errStaleProject
 	}
@@ -241,7 +248,7 @@ func (b *DesktopBridge) restoreProject() error {
 		session.Path = cleanProjectPath(session.Path)
 	}
 	b.projectSession = session
-	if session.Path != "" && session.SavedRevision == snapshot.Revision {
+	if session.Cloud == nil && session.Path != "" && session.SavedRevision == snapshot.Revision {
 		state, err := readProjectPath(session.Path)
 		if err != nil {
 			session.SavedRevision = -1
@@ -282,6 +289,7 @@ func (b *DesktopBridge) projectInfoLocked() ProjectInfo {
 	info := ProjectInfo{Revision: b.store.data.Revision, Path: b.projectSession.Path, Name: name, Modified: b.projectSession.SavedRevision != b.store.data.Revision, Recent: append([]string{}, b.projectSession.Recent...)}
 	if ref := b.projectSession.Cloud; ref != nil {
 		info.Cloud, info.CloudProject, info.Name = true, ref.Name, ref.Name+".parallel"
+		info.CloudPending = b.projectSession.CloudPending
 	}
 	return info
 }
@@ -378,14 +386,24 @@ func (b *DesktopBridge) ActivateProject(token string) (ProjectInfo, error) {
 	if p == nil || p.token != token {
 		return ProjectInfo{}, errors.New("выбор файла устарел")
 	}
+	if p.resumed && len(b.pendingRequests) != 0 {
+		return ProjectInfo{}, errStaleProject
+	}
 	session := b.projectSession
 	session.Path = p.path
 	session.Cloud = p.cloud
-	if p.path != "" {
-		rememberProject(&session, p.path)
-	}
-	if err := b.commitDocument(p.state, session, p.revision, true, true); err != nil {
-		return ProjectInfo{}, err
+	session.CloudPending = false
+	if p.cloud != nil {
+		if err := b.activateYandexProject(p, session); err != nil {
+			return ProjectInfo{}, err
+		}
+	} else {
+		if p.path != "" {
+			rememberProject(&session, p.path)
+		}
+		if err := b.commitDocument(p.state, session, p.revision, true, true); err != nil {
+			return ProjectInfo{}, err
+		}
 	}
 	b.pendingProject = nil
 
@@ -404,6 +422,7 @@ func (b *DesktopBridge) NewProject(raw string) (ProjectInfo, error) {
 	session := b.projectSession
 	session.Path = ""
 	session.Cloud = nil
+	session.CloudPending = false
 	session.SavedRevision = -1
 	b.store.mu.Lock()
 	revision := b.store.data.Revision
@@ -421,11 +440,12 @@ func (b *DesktopBridge) SaveProject(saveAs bool) (ProjectInfo, error) {
 	}
 	b.projectMu.Lock()
 	defer b.projectMu.Unlock()
-	if ref := b.projectSession.Cloud; ref != nil && !saveAs {
-		return b.saveYandexLocked(ref.Name, ref)
+	session := b.projectSession
+	if saveAs {
+		session.Cloud, session.CloudPending = nil, false
 	}
-	path := b.projectSession.Path
-	if path == "" || saveAs || !strings.EqualFold(filepath.Ext(path), ".parallel") {
+	path := session.Path
+	if saveAs || session.Cloud == nil && !strings.EqualFold(filepath.Ext(path), ".parallel") {
 		if b.savePath == nil {
 			return ProjectInfo{}, errors.New("диалог сохранения недоступен")
 		}
@@ -483,21 +503,44 @@ func (b *DesktopBridge) SaveProject(saveAs bool) (ProjectInfo, error) {
 	if err != nil {
 		return ProjectInfo{}, err
 	}
-	if err = atomicWrite(path, raw); err != nil {
+	if session.Cloud == nil && !saveAs {
+		if ref := b.yandexTarget(path); ref != nil {
+			session.Cloud = ref
+		}
+	}
+	if path == "" {
+		path, err = b.writeCloudLocalCopy(session.Cloud, raw)
+	} else {
+		path = cleanProjectPath(path)
+		err = atomicWrite(path, raw)
+	}
+	if err != nil {
 		return ProjectInfo{}, err
 	}
-	session := b.projectSession
-	session.Path = cleanProjectPath(path)
-	session.Cloud = nil
-	session.SavedRevision = snapshot.Revision
-	rememberProject(&session, path)
+	session.Path = path
+	if saveAs || session.Cloud == nil {
+		rememberProject(&session, path)
+	}
+	if session.Cloud != nil {
+		session.CloudPending = session.CloudPending || session.Cloud.Version == "" || session.SavedRevision != snapshot.Revision
+	}
+	if err := b.commitProjectSave(session, snapshot.Revision); err != nil {
+		return ProjectInfo{}, err
+	}
+	if session.CloudPending {
+		return b.syncYandexSave(session, raw, snapshot.Revision)
+	}
+	return b.projectInfoLocked(), nil
+}
+
+func (b *DesktopBridge) commitProjectSave(session projectSession, revision int) error {
+	session.SavedRevision = revision
 	// A simultaneous autosave remains dirty; it is never marked as saved by an older snapshot.
 	b.store.mu.Lock()
 	current := b.store.data.Revision
 	b.store.mu.Unlock()
 	if err := b.commitDocument(nil, session, current, false, false); err != nil {
-		return ProjectInfo{}, fmt.Errorf("файл записан, но не удалось записать состояние восстановления: %w", err)
+		return fmt.Errorf("файл записан, но не удалось записать состояние восстановления: %w", err)
 	}
-
-	return b.projectInfoLocked(), nil
+	return nil
 }

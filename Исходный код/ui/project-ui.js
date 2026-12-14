@@ -4,16 +4,22 @@ let projectInfo=null,projectModified=false,projectBusy=false,projectMenu=null,pr
 const projectNative=()=>window.DESKTOP?.native?window.go?.main?.DesktopBridge||null:null;
 function projectTitle(){
  const name=projectInfo?.name||'Без названия.parallel';
- $('#project-name').textContent=(projectModified?'● ':'')+name;$('#project-name').title=projectInfo?.cloud?'Яндекс Диск · '+name:projectInfo?.path||'Новое расписание — выберите файл при сохранении';
+ $('#project-name').textContent=(projectModified?'● ':'')+name;$('#project-name').title=projectInfo?.cloud?['Яндекс Диск · '+name,projectInfo.path].filter(Boolean).join('\n'):projectInfo?.path||'Новое расписание — выберите файл при сохранении';
  const path=projectInfo?.path;
- $('#save-file').title=projectInfo?.cloud?'Сохранить на Яндекс Диске':path&&/\.parallel$/i.test(path)?'Сохранить в '+path:'Выбрать файл расписания .parallel';
+ $('#save-file').title=projectInfo?.cloud?'Сохранить на компьютере и на Яндекс Диске':path&&/\.parallel$/i.test(path)?'Сохранить в '+path:'Выбрать файл расписания .parallel';
  $('#save-state').title='Автокопия для восстановления хранится отдельно от файла расписания';
  document.title=(projectModified?'* ':'')+name+' — Параллель';window.runtime?.WindowSetTitle?.(document.title);
 }
 window.parallelProjectChanged=()=>{if(!loading){projectModified=true;projectSerial++;projectTitle()}};
 function projectSetInfo(info){projectInfo=info;if(projectInfo&&!projectInfo.path&&!projectInfo.cloud&&db?.meta?.projectName)projectInfo.name=db.meta.projectName+'.parallel';projectModified=!!info?.modified;projectTitle();if(!loading)renderStatus()}
 const projectStatusBefore=renderStatus;
-renderStatus=function(){projectStatusBefore();if(connected&&!loading&&!saving&&!dirty&&!saveError)$('#save-state').textContent=projectModified?'Автокопия · '+lastSaved:projectInfo?.cloud?'Сохранено на Яндекс Диске':'Файл сохранён'};
+renderStatus=function(){
+ projectStatusBefore();
+ if(!connected||loading||saving||dirty||saveError)return;
+ const status=$('#save-state');
+ status.textContent=projectModified?'Автокопия · '+lastSaved:projectInfo?.cloudPending?'Локально сохранено · Диск не обновлён':projectInfo?.cloud?'Сохранено локально и на Диске':'Файл сохранён';
+ status.classList.toggle('unsaved',!!projectInfo?.cloudPending);
+};
 $('.top-actions').insertAdjacentHTML('afterbegin','<button id="project-menu-button" aria-haspopup="menu" aria-expanded="false">Файл ▾</button><span id="project-name"></span>');
 $('#save-file').textContent='Сохранить';$('#file').accept='.parallel,.json';
 function projectCloseMenu(){projectMenu?.remove();projectMenu=null;$('#project-menu-button').setAttribute('aria-expanded','false')}
@@ -75,11 +81,15 @@ async function projectSave(saveAs=false){return projectTask(()=>projectSaveInter
 async function projectSaveInternal(saveAs=false){
  try{
   await projectFlush();const serial=projectSerial,native=projectNative();
-  if(native){const info=await native.SaveProject(saveAs);if(info.cancelled)return false;projectSetInfo(info);message(info.cloudWarning||(info.cloud?'Сохранено на Яндекс Диске · '+info.name:'Расписание сохранено · '+info.path))}
+  if(native){
+   if(projectInfo?.cloud&&!saveAs)$('#save-state').textContent='Сохраняю на компьютер и Яндекс Диск…';
+   const info=await native.SaveProject(saveAs);if(info.cancelled)return false;
+   projectSetInfo(info);message(info.cloudWarning||(info.cloud?'Сохранено на компьютере и Яндекс Диске · '+info.name:'Расписание сохранено · '+info.path));
+  }
   else{db.preferences=settings;const r=await fetch('/api/project/write',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:db})}),result=await r.json();if(!r.ok)throw Error(result.error);await download((db.meta.projectName||'Расписание')+'.parallel',ParallelWire.fromBase64(result.data),'application/x-parallel-schedule');projectModified=false;projectTitle()}
   if(serial!==projectSerial||dirty||saving){projectModified=true;projectTitle()}
   return true;
- }catch(e){message('Не удалось сохранить расписание: '+(e.message||e));return false}
+ }catch(e){renderStatus();message('Не удалось сохранить расписание: '+(e.message||e));return false}
 }
 function projectHoldDialog(element=$('#dialog')){
  const buttons=[...element.querySelectorAll('button')].map(button=>[button,button.disabled]);
@@ -92,7 +102,7 @@ function projectConfirm(){
   const element=$('#dialog');let done=false,submitting=false;
   const onClose=()=>{if(!element.open&&!done){done=true;element.removeEventListener('close',onClose);resolve(false)}};
   const finish=value=>{if(done)return;done=true;element.removeEventListener('close',onClose);element.close();resolve(value)};
-  dialog('Сохранить изменения расписания?',`<p><strong>${h(projectInfo?.name||'Без названия.parallel')}</strong></p><p>${projectInfo?.cloud?'Будет создана версия на Яндекс Диске.':'Изменения будут записаны в файл расписания.'}</p>`,[{text:'Сохранить',class:'primary',action:async()=>{
+  dialog('Сохранить изменения расписания?',`<p><strong>${h(projectInfo?.name||'Без названия.parallel')}</strong></p><p>${projectInfo?.cloud?'Изменения будут сохранены на компьютере и Яндекс Диске.':'Изменения будут записаны в файл расписания.'}</p>`,[{text:'Сохранить',class:'primary',action:async()=>{
    if(submitting)return;submitting=true;const release=projectHoldDialog(element);
    try{if(await projectSaveInternal())finish(true)}finally{submitting=false;release()}
   }},{text:'Продолжить без сохранения',action:()=>finish(true)},{text:'Отмена',action:()=>finish(false)}]);
@@ -185,5 +195,6 @@ document.addEventListener('parallel:workspace-ready',async()=>{
   projectInitialised=true;projectPendingSignal=!!native;
  }catch(e){message('Не удалось подключить файл расписания: '+(e.message||e))}
  finally{projectReadyResolve(projectInitialised);projectLock(!projectInitialised)}
+ if(projectInitialised&&projectNative()?.ResumeYandexProject)setTimeout(()=>resumeYandexProject(),0);
 }, {once:true});
 if(projectNative()&&window.runtime?.EventsOn)window.runtime.EventsOn('parallel:project-request',()=>{projectPendingSignal=true;projectPumpRequests()});

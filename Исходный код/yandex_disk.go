@@ -24,8 +24,9 @@ import (
 const yandexDiskURL = "https://cloud-api.yandex.net/v1/disk/resources"
 
 var (
-	yandexVersionName   = regexp.MustCompile(`^v1\.([A-Za-z0-9_-]{22})\.(root|[A-Za-z0-9_-]{22})\.parallel$`)
-	errYandexNewVersion = errors.New("На Яндекс Диске появилась другая версия. Откройте её через «Файл → Яндекс Диск» или сохраните текущую работу как новое облачное расписание")
+	yandexVersionName      = regexp.MustCompile(`^v1\.([A-Za-z0-9_-]{22})\.(root|[A-Za-z0-9_-]{22})\.parallel$`)
+	errYandexNewVersion    = errors.New("На Яндекс Диске появилась другая версия. Откройте её через «Файл → Яндекс Диск» или сохраните текущую работу как новое облачное расписание")
+	errYandexProjectExists = errors.New("Расписание с таким названием уже есть на Яндекс Диске. Выберите другое название")
 )
 
 type yandexHTTPError int
@@ -103,6 +104,10 @@ type yandexDocument struct {
 	Version  string `json:"version"`
 	OwnerID  string `json:"ownerId"`
 	ClientID string `json:"clientId"`
+}
+
+func (d yandexDocument) belongsTo(account yandexAccount) bool {
+	return d.OwnerID == account.OwnerID && d.ClientID == account.ClientID
 }
 
 func yandexProjectName(name string) (string, error) {
@@ -310,7 +315,7 @@ func (d yandexDisk) save(ctx context.Context, name, parentFile string, raw []byt
 	}
 	if parentFile == "" {
 		if len(before) != 0 {
-			return "", false, errors.New("Расписание с таким названием уже есть на Яндекс Диске. Выберите другое название")
+			return "", false, errYandexProjectExists
 		}
 	} else if tips := yandexTips(before); len(tips) != 1 || tips[0].File != parentFile {
 		return "", false, errYandexNewVersion
