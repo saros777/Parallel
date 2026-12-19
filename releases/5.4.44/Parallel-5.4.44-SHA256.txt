@@ -1,0 +1,6 @@
+5675e0127240a8cf9ac75f5d6bfa23592b1ee915abc71d0da21dc25333a16f94  Parallel-5.4.44-Browser-Extension.zip
+bed4fcf20e7d4d45d5f14d6a13baaa54d6451841dd1d35f5dc215d0e944b28ae  Parallel-5.4.44-Portable.zip
+2b956dd76155028c7cf6704058f32e6c3d1479837f44f3518910180556a30ce9  Parallel-5.4.44-School.parallel
+2500ab068d2e9f235a194846e2fb3447be91543a527b5a2882c05eb8dc7c11d4  Parallel-5.4.44-Source.zip
+7e789961eafa538b1c57cb4a91a15acb69defa3c08c8c0ed8d3d39dcc8315346  Parallel-5.4.44-Verification.json
+e7cb544d853b18890ef167747a2bc243e364d8ebd23a82feb272aae0abaeef10  Parallel-5.4.44-x64.msi
