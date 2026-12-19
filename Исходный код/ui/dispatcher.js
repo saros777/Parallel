@@ -57,8 +57,9 @@ undo=function(){
  const last=db.history.pop();if(!last)return;
  Object.assign(db,structuredClone(last.before));dirty=true;render();message('Отменено: '+last.label+'.');
 };
-function applyPatches(label,patches){
- const work={...db,preferences:settings},issues=E.newIssues(work,patches);
+function applyPatches(label,patches,occupiedReplacement=false){
+ const work={...db,preferences:settings};
+ const issues=E.newIssues(work,patches).filter(issue=>!occupiedReplacement||!E.occupiedReplacementIssue(issue,patches,work));
  if(issues.length){message('Изменения не применены: '+[...new Set(issues.map(x=>x.kind))].join('; '));return false}
  const next=E.patchedDB(work,patches);
  transact(label,()=>{db.overrides=next.overrides;db.extraLessons=next.extraLessons});
@@ -151,7 +152,7 @@ function renderInspector(){
  $('#inspect-cover').onclick=()=>{date=l.date;coverLesson=l.id;coverShow='all';setRoute('absences')};
  $('#inspect-cancel').onclick=()=>l.cancelled?showLesson(l.id):cancelLesson(l);
 }
-let coverBatch=new Set(),coverShowBusy=false;
+let coverBatch=new Set();
 function coverDay(){
  const work={...db,preferences:settings},source=new Map(SM.expand(work,date,date).map(l=>[l.id,l]));
  return E.effectiveRows(work,date,date).map(lesson=>coverOccurrence(lesson,source,work));
@@ -253,16 +254,25 @@ function renderCandidates(active,lessons,day){
   const busy=overlaps||results.some(result=>result.busy);
   const exact=results.filter(result=>result.subject).length;
   const related=[...new Set(results.filter(result=>result.related).flatMap(result=>result.matchingSubjects))];
-  return [{teacher,rows,busy,exact,related}];
+  const notices=results.flatMap(({availability},index)=>{
+   const {occupied,restrictions,absences}=availability;
+   const reasons=[
+    ...occupied.map(row=>'занят · '+coverLessonLabel(row)),
+    ...absences.map(a=>'отсутствует'+(a.reason?' · '+a.reason:'')),
+    ...restrictions
+   ];
+   return reasons.length?[rows[index].slot+'-й урок · '+reasons.join(' · ')]:[];
+  });
+  if(overlaps)notices.push('Выбранные уроки идут одновременно');
+  return [{teacher,rows,busy,exact,related,notices}];
  }).sort((a,b)=>Number(a.busy)-Number(b.busy)||b.exact-a.exact||a.teacher.name.localeCompare(b.teacher.name,'ru'));
  $('#cover-candidates').innerHTML=`<div class="selected-cover"><strong>${l.slot}-й урок · ${h(coverLessonLabel(l))}</strong><p>${h(teacherName(l.teacherId))}</p><div class="candidate-actions"><button id="cover-edit">Изменить урок</button>${l.cancelled?'':'<button id="cover-cancel" class="danger">Отменить без замены</button>'}</div></div>
   <fieldset class="cover-pick"><legend>Уроки для замены</legend>${lessons.filter(x=>x.replaceable).map(({lesson})=>`<label><input type="checkbox" data-cover-pick="${h(lesson.id)}" ${coverBatch.has(lesson.id)?'checked':''}><span>${lesson.slot}. ${h(coverLessonLabel(lesson))}${lesson.cancelled?' · отменён':lesson.suspended||lesson.parked?' · снят':''}</span></label>`).join('')||'<span>Нет уроков для назначения замены.</span>'}</fieldset>
-  ${selected.length?`<label class="cover-busy"><input type="checkbox" id="show-busy" ${coverShowBusy?'checked':''}> Показать занятых</label>
-   <div id="ranked-candidates">${list.some(c=>!c.busy)?'':'<p class="empty-pane">Нет свободного учителя этого или смежного предмета для всех выбранных уроков.</p>'}
-   ${list.map(c=>`<article class="ranked-candidate" data-candidate="${h(c.teacher.id)}" ${c.busy&&!coverShowBusy?'hidden':''}><div class="candidate-title"><span><strong>${h(short(c.teacher.name))}</strong><small>${c.exact===selected.length?'Преподаёт выбранный предмет':h((c.exact?'Совпадений: '+c.exact+' · ':'')+'Смежные предметы: '+c.related.join(', '))}${c.busy?' · недоступен в выбранное время':''}</small></span><button data-replace="${h(c.teacher.id)}" ${c.busy?'disabled':''}>${selected.length===1?'Заменить':'Заменить · '+selected.length}</button></div></article>`).join('')}</div>`:'<p class="empty-pane">Отметьте уроки, чтобы подобрать учителя.</p>'}`;
+  ${selected.length?`<div id="ranked-candidates">${list.length?'':'<p class="empty-pane">Нет учителя этого или смежного предмета для всех выбранных уроков.</p>'}
+   ${list.map(c=>`<article class="ranked-candidate" data-candidate="${h(c.teacher.id)}"><div class="candidate-title"><span><strong>${h(short(c.teacher.name))}</strong><small>${c.exact===selected.length?'Преподаёт выбранный предмет':h((c.exact?'Совпадений: '+c.exact+' · ':'')+'Смежные предметы: '+c.related.join(', '))}</small>
+   ${c.notices.map(notice=>`<small class="cover-conflict">${h(notice)}</small>`).join('')}</span><button data-replace="${h(c.teacher.id)}" ${c.busy?'title="Добавить урок в расписание учителя"':''}>${selected.length===1?'Заменить':'Заменить · '+selected.length}</button></div></article>`).join('')}</div>`:'<p class="empty-pane">Отметьте уроки, чтобы подобрать учителя.</p>'}`;
  $('#cover-edit').onclick=()=>showLesson(l.id);
  if($('#cover-cancel'))$('#cover-cancel').onclick=()=>cancelLesson(l);
- $('#show-busy')?.addEventListener('change',e=>{coverShowBusy=e.target.checked;renderCandidates(active,lessons,day);$('#show-busy')?.focus()});
  $$('[data-cover-pick]').forEach(input=>input.onchange=()=>{
   if(input.checked)coverBatch.add(input.dataset.coverPick);else coverBatch.delete(input.dataset.coverPick);
   renderCandidates(active,lessons,day);
@@ -271,7 +281,8 @@ function renderCandidates(active,lessons,day){
  $$('[data-replace]').forEach(button=>button.onclick=()=>{
   const candidate=list.find(c=>c.teacher.id===button.dataset.replace);
   const patches=selected.map((before,index)=>({id:before.id,before,after:candidate.rows[index]}));
-  previewPatches('Подтвердить замену',patches,[]);
+  if(candidate.busy)applyPatches('Назначена замена с пересечением',E.occupiedReplacementPatches(work,patches),true);
+  else previewPatches('Подтвердить замену',patches,[]);
  });
 }
 const oldShowPrint=showPrint;

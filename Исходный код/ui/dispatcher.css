@@ -79,8 +79,4 @@ dialog:has(.absence-form) :is(.dialog-header,.dialog-body,.dialog-footer){paddin
  cursor: pointer;
 }
 .cover-pick input { flex: none; }
-.cover-busy {
- display: block;
- padding: 0 12px 8px;
-}
-.ranked-candidate[hidden] { display: none; }
+.candidate-title .cover-conflict { color: #963c2f; }

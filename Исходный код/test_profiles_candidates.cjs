@@ -58,4 +58,27 @@ const replacement=E.replacementLesson({...dated,cancelled:true},'related',recurr
 const result=E.patchedDB(recurring,[{id:dated.id,before:dated,after:replacement}]);
 assert.equal(result.extraLessons.length,0);
 assert.equal(E.effectiveRows(result,l.date,l.date).filter(x=>x.id===dated.id).length,1);
+require('./ui/room-engine.js');
+const simultaneous={...l,id:'already-teaching',classId:'c2',teacherId:'same',roomId:'r1'};
+const removed={...l,roomId:'r1',blockId:'paired',blockOffset:0,blockLength:2};
+const sameTime={...db,classes:[...db.classes,{id:'c2',name:'5б'}],rooms:[{id:'r1',name:'12'}],
+ lessons:[removed,simultaneous],overrides:{},absences:[{id:'out',teacherId:'absent',date:l.date}],
+ preferences:{studioSuspensions:true,roomPolicy:{enabled:true,pool:['r1'],teacherRules:{same:{mode:'fixed',rooms:['r1']}}}}};
+const busyCandidate=E.candidates(removed,sameTime).find(x=>x.teacher.id==='same');
+assert.deepEqual(busyCandidate.availability.occupied.map(x=>x.id),['already-teaching']);
+const direct=E.occupiedReplacementPatches(sameTime,[{id:l.id,before:removed,after:E.replacementLesson(removed,'same',sameTime)}]);
+assert.equal(direct[0].after.roomId,null);
+assert.equal(direct[0].after.roomDisplaced,true);
+assert.equal(direct[0].after.blockId,null);
+const combined=E.effectiveBetween(E.patchedDB(sameTime,direct),l.date,l.date);
+assert.deepEqual(combined.map(row=>[row.teacherId,row.slot,row.roomId,row.suspended]),[['same',1,null,false],['same',1,'r1',false]]);
+const overlap=E.newIssues(sameTime,direct);
+assert.deepEqual(overlap.map(issue=>issue.kind),['Учитель занят одновременно']);
+assert(E.occupiedReplacementIssue(overlap[0],direct,sameTime));
+assert(!E.occupiedReplacementIssue({kind:'Кабинет занят одновременно',lessonIds:[l.id,simultaneous.id]},direct,sameTime));
+assert(!E.occupiedReplacementIssue({kind:'Пересечение класса / состава подгрупп',lessonIds:[l.id,simultaneous.id]},direct,sameTime));
+sameTime.absences.push({id:'also-out',teacherId:'same',date:l.date});
+const absentReplacement=E.occupiedReplacementPatches(sameTime,direct);
+assert.deepEqual(absentReplacement[0].after.absenceReturnIds,['also-out']);
+assert(!E.effectiveRows(E.patchedDB(sameTime,absentReplacement),l.date,l.date).find(row=>row.id===l.id).suspended);
 console.log('Profile mapping, empty lanes, shared lessons, subject-only replacements, absences and optimizer: passed');
