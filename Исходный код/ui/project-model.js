@@ -1,6 +1,7 @@
 /* Project documents, workload and spreadsheet changes. No DOM or file access. */
 (function(root){
  const SM=root.StudioModel||(typeof require!=='undefined'?require('./studio-model.js'):null);
+ const engine=()=>root.ScheduleEngine||require('./engine.js');
  const clone=x=>structuredClone(x),equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  const fields=['classes','teachers','subjects','rooms','groups','courses','teacherSubjects','extraLessons','absences'];
  const uid=prefix=>prefix+'-'+crypto.randomUUID();
@@ -19,6 +20,76 @@
  function workDays(value){return String(value||'Пн, Вт, Ср, Чт, Пт').split(/[,;\s]+/).filter(Boolean).map(weekday)}
  function availability(value){if(!value)return null;const out={};for(const item of String(value).split(';').filter(Boolean)){const [day,...rest]=item.split(':');out[weekday(day)]=slots(rest.join(':'))}return out}
  function courseCount(c){return c.weeklyCount??(+c.weeklyHours||0)/(c.length||1)}
+ function syncTeachingAssignments(db){
+  const links=new Map();
+  for(const {teacherId,subjectId} of engine().teachingAssignments(db)){
+   if(teacherId&&subjectId)links.set(JSON.stringify([teacherId,subjectId]),{teacherId,subjectId});
+  }
+  db.teacherSubjects=[...links.values()];
+ }
+ const baseId=id=>id.replace(/@\d{4}-\d{2}-\d{2}$/,'');
+ function syncCourseOverrides(db,before,after,template){
+  if(!before)return;
+  const ids=new Set([...db.lessons,...template,...(db.extraLessons||[])].filter(l=>l.courseId===before.id).map(l=>l.id));
+  for(const [id,patch] of Object.entries(db.overrides||{})){
+   if(patch.courseId!==before.id&&!ids.has(id)&&!ids.has(baseId(id)))continue;
+   for(const key of ['teacherId','subjectId','classId','groupId','groupName']){
+    if(Object.hasOwn(patch,key)&&(patch[key]??null)===(before[key]??null))patch[key]=after[key]??null;
+   }
+   if(before.roomId&&before.roomId!==after.roomId&&patch.roomId===before.roomId){
+    patch.roomId=after.roomId||null;
+    patch.roomMode=after.roomId?'manual':'auto';
+   }
+  }
+ }
+ function syncGroup(db,before,group){
+  if(!before)return;
+  const template=SM.template(db);
+  const fields={classId:group.classId,subjectId:group.subjectId,groupName:group.name};
+  for(const course of db.courses.filter(c=>c.groupId===group.id)){
+   const next={...course,...fields,level:group.level,studioEdited:true};
+   syncCourseOverrides(db,course,next,template);
+   Object.assign(course,next);
+  }
+  for(const row of template.filter(l=>l.groupId===group.id))Object.assign(row,fields);
+  for(const patch of Object.values(db.overrides||{})){
+   if(patch.groupId!==group.id)continue;
+   if(patch.classId===before.classId)patch.classId=group.classId;
+   if(patch.subjectId===before.subjectId)patch.subjectId=group.subjectId;
+   if(Object.hasOwn(patch,'groupName'))patch.groupName=group.name;
+  }
+  if(db.baseSchedule||template.some(l=>l.groupId===group.id))db.baseSchedule={...db.baseSchedule,week:SM.anchor(db),lessons:template};
+  syncTeachingAssignments(db);
+ }
+ function roomDetails(room){
+  if(!room)return {number:'',title:''};
+  if(Object.hasOwn(room,'number'))return {number:room.number||'',title:room.title||''};
+  const formatter=root.PrintTools||require('./print-tools.js');
+  const text=(room.name||'').trim(),number=formatter.roomNumber(text);
+  if(number==='—')return {number:'',title:text};
+  const title=text.slice(text.indexOf(number)+number.length).trim().replace(/^\((.*)\)$/,'$1').trim();
+  return {number,title};
+ }
+ function roomRecord(number,title){
+  if(!number&&!title)throw Error('Укажите номер или название кабинета');
+  if(number&&!/^\d+[а-яa-z]?(?:[-/]\d+[а-яa-z]?)?$/i.test(number))throw Error('Укажите номер кабинета, например 12, 12а или 13/2');
+  return {number,title,name:number&&title?number+' ('+title+')':number||title};
+ }
+ function setRoomTeacher(policy,roomId,teacherId){
+  policy.teacherRooms??={};policy.teacherRules??={};
+  for(const id of new Set([...Object.keys(policy.teacherRooms),...Object.keys(policy.teacherRules)])){
+   const rule=policy.teacherRules[id];
+   if(rule?rule.mode==='fixed'&&rule.rooms?.[0]===roomId:policy.teacherRooms[id]===roomId){
+    delete policy.teacherRooms[id];
+    if(rule)policy.teacherRules[id]={...rule,mode:'none',rooms:[]};
+   }
+  }
+  if(teacherId){
+   const forbidden=(policy.teacherRules[teacherId]?.forbidden||[]).filter(room=>room!==roomId);
+   policy.teacherRooms[teacherId]=roomId;
+   policy.teacherRules[teacherId]={mode:'fixed',rooms:[roomId],forbidden};
+  }
+ }
  function workingCopy(db){const out={...db,overrides:clone(db.overrides||{}),preferences:clone(db.preferences||{}),baseSchedule:clone(db.baseSchedule||null)};for(const key of fields)out[key]=clone(db[key]||[]);return out}
  function upsertCourse(db,input,{returnToReserve=false}={}){
   const next={...input},length=+next.length||1,count=next.weeklyCount==null?(+next.weeklyHours||0)/length:+next.weeklyCount;delete next.returnToReserve;
@@ -32,7 +103,14 @@
   const cards=Math.ceil(count)*length;
   if(!returnToReserve&&placed.length>cards)throw Error('Размещено '+placed.length+' часов. Сначала верните лишние карточки в резерв или отметьте «Снять размещённые уроки»');
   if(!returnToReserve&&placed.length&&old&&(old.length||1)!==length)throw Error('Для изменения длительности отметьте «Снять размещённые уроки»');
-  for(const l of existing)Object.assign(l,{teacherId:next.teacherId||null,subjectId:next.subjectId,classId:next.classId,groupId:next.groupId,groupName:next.groupName,...(next.roomId?{roomId:next.roomId,roomMode:'manual'}:{}),...(returnToReserve?{parked:true,parkingArea:'bottom'}:{})});
+  for(const l of existing){
+   Object.assign(l,{teacherId:next.teacherId||null,subjectId:next.subjectId,classId:next.classId,groupId:next.groupId,groupName:next.groupName});
+   if((next.roomId||null)!==(old?.roomId||null)&&(next.roomId||l.roomId===old?.roomId)){
+    l.roomId=next.roomId||null;
+    l.roomMode=next.roomId?'manual':'auto';
+   }
+   if(returnToReserve)Object.assign(l,{parked:true,parkingArea:'bottom'});
+  }
   const active=[...existing.filter(l=>!l.parked),...existing.filter(l=>l.parked)];
   for(const excess of active.slice(cards)){excess.cancelled=true;excess.cancelReason='Уменьшение недельной нагрузки'}
   const kept=active.slice(0,cards);
@@ -40,14 +118,94 @@
   if(returnToReserve||!placed.length||!old||(old.length||1)!==length||courseCount(old)!==count||(old.cyclePhase||0)!==(next.cyclePhase||0)||existing.length<cards){for(let i=0;i<kept.length;i+=length){const block=uid('block'),alternate=i/length>=Math.floor(count);for(let j=0;j<length;j++)Object.assign(kept[i+j],{blockId:length>1?block:null,blockOffset:j,blockLength:length,cycleWeeks:alternate?2:1,cyclePhase:alternate?(next.cyclePhase||0):0,slot:kept[i+j].parked?j+1:kept[i+j].slot})}}
   const i=db.courses.findIndex(c=>c.id===next.id);if(i<0)db.courses.push(next);else db.courses[i]=next;
   db.baseSchedule={...db.baseSchedule,week:SM.anchor(db),lessons:template};
-  if(next.teacherId&&!db.teacherSubjects.some(x=>x.teacherId===next.teacherId&&x.subjectId===next.subjectId))db.teacherSubjects.push({teacherId:next.teacherId,subjectId:next.subjectId});
+  syncCourseOverrides(db,old,next,template);
+  syncTeachingAssignments(db);
   return next;
  }
  function removeCourse(db,id){
   const template=SM.template(db);for(const l of template)if(l.courseId===id){l.cancelled=true;l.cancelReason='Удаление нагрузки'}
   for(const l of db.lessons)if(l.courseId===id)db.overrides[l.id]={...db.overrides[l.id],cancelled:true,cancelReason:'Удаление нагрузки'};
-  for(const l of db.extraLessons||[])if(l.courseId===id)l.cancelled=true;
+  for(const l of db.extraLessons||[])if(l.courseId===id)Object.assign(l,{cancelled:true,cancelReason:'Удаление нагрузки'});
+  const ids=new Set(template.filter(l=>l.courseId===id).map(l=>l.id));
+  for(const [key,patch] of Object.entries(db.overrides||{})){
+   if(patch.courseId===id||ids.has(key)||ids.has(baseId(key)))Object.assign(patch,{cancelled:true,cancelReason:'Удаление нагрузки'});
+  }
   db.courses=db.courses.filter(c=>c.id!==id);db.baseSchedule={...db.baseSchedule,week:SM.anchor(db),lessons:template};
+  syncTeachingAssignments(db);
+ }
+ function removeDirectory(db,kind,id){
+  const record=db[kind].find(row=>row.id===id);
+  if(!record)return;
+  const groupIds=new Set(db.groups.filter(g=>kind==='groups'&&g.id===id||kind==='classes'&&g.classId===id).map(g=>g.id));
+  const removesAudience=row=>kind==='classes'&&row.classId===id||kind==='subjects'&&row.subjectId===id||groupIds.has(row.groupId);
+  const courseIds=new Set(db.courses.filter(removesAudience).map(c=>c.id));
+  const removesLesson=row=>removesAudience(row)||courseIds.has(row.courseId);
+  function unlink(row,lesson=false){
+   if(kind==='teachers'){
+    if(row.teacherId===id)row.teacherId=null;
+    if(row.substitutedTeacherId===id)row.substitutedTeacherId=null;
+   }
+   if(kind==='rooms'){
+    if(row.roomId===id){
+     row.roomId=null;
+     if(lesson)row.roomMode='auto';
+    }
+    if(row.roomShares)row.roomShares=row.roomShares.filter(share=>share.roomId!==id);
+   }
+   return row;
+  }
+  const original=new Map([...db.lessons,...db.extraLessons,...(db.baseSchedule?.lessons||[])].map(l=>[l.id,l]));
+  const removed=new Set([...original].filter(([,row])=>removesLesson(row)).map(([key])=>key));
+  db.groups=db.groups.filter(g=>!groupIds.has(g.id)).map(g=>kind==='subjects'&&g.subjectId===id?{...g,subjectId:null}:g);
+  db.courses=db.courses.filter(c=>!courseIds.has(c.id)).map(c=>unlink({...c}));
+  db.lessons=db.lessons.filter(l=>!removesLesson(l)).map(l=>unlink({...l},true));
+  db.extraLessons=db.extraLessons.filter(l=>!removesLesson(l)).map(l=>unlink({...l},true));
+  if(db.baseSchedule)db.baseSchedule={...db.baseSchedule,lessons:db.baseSchedule.lessons.filter(l=>!removesLesson(l)).map(l=>unlink({...l},true))};
+  for(const [key,patch] of Object.entries(db.overrides)){
+   const row=original.get(key)||original.get(baseId(key));
+   if(removed.has(key)||removed.has(baseId(key))){delete db.overrides[key];continue}
+   db.overrides[key]=row&&removesLesson({...row,...patch})?
+    {cancelled:true,cancelReason:'Удаление нагрузки'}:unlink({...patch},true);
+  }
+  if(db.discardedReserveIds)db.discardedReserveIds=db.discardedReserveIds.filter(key=>!removed.has(key)&&!removed.has(baseId(key)));
+  if(kind==='classes'){
+   db.absences=db.absences.filter(a=>a.classId!==id);
+   db.calendar=(db.calendar||[]).filter(row=>row.classId!==id);
+   db.calls=(db.calls||[]).filter(row=>row.classId!==id);
+  }
+  if(kind==='teachers'){
+   db.absences=db.absences.filter(a=>a.teacherId!==id);
+   db.classes=db.classes.map(c=>c.classHeadId===id||!c.classHeadId&&c.classHeadName===record.name?{...c,classHeadId:null,classHeadName:''}:c);
+   db.teacherSubjects=db.teacherSubjects.filter(link=>link.teacherId!==id);
+  }
+  if(kind==='rooms')db.classes=db.classes.map(c=>c.homeRoomId===id?{...c,homeRoomId:null}:c);
+  if(kind==='subjects')db.teacherSubjects=db.teacherSubjects.filter(link=>link.subjectId!==id);
+  db[kind]=db[kind].filter(row=>row.id!==id);
+  syncTeachingAssignments(db);
+  const preferences=db.preferences,policy=preferences?.roomPolicy;
+  if(kind==='subjects'&&preferences?.labels)delete preferences.labels[id];
+  if(!policy)return;
+  if(kind==='teachers'){
+   if(policy.teacherRooms)delete policy.teacherRooms[id];
+   if(policy.teacherRules)delete policy.teacherRules[id];
+  }
+  if(kind==='classes'){
+   if(policy.classRooms)delete policy.classRooms[id];
+   if(policy.classLocks)policy.classLocks=Object.fromEntries(Object.entries(policy.classLocks).filter(([,classId])=>classId!==id));
+  }
+  if(kind==='subjects'&&policy.subjectRules)delete policy.subjectRules[id];
+  if(kind==='rooms'){
+   if(policy.pool)policy.pool=policy.pool.filter(room=>room!==id);
+   if(policy.classLocks)delete policy.classLocks[id];
+   if(policy.teacherRooms)policy.teacherRooms=Object.fromEntries(Object.entries(policy.teacherRooms).filter(([,room])=>room!==id));
+   for(const rule of Object.values(policy.teacherRules||{})){
+    rule.rooms=(rule.rooms||[]).filter(room=>room!==id);
+    rule.forbidden=(rule.forbidden||[]).filter(room=>room!==id);
+    if(rule.mode==='fixed'&&!rule.rooms.length)rule.mode='none';
+   }
+   for(const [key,rooms] of Object.entries(policy.classRooms||{}))policy.classRooms[key]=rooms.filter(room=>room!==id);
+   for(const [key,rule] of Object.entries(policy.subjectRules||{}))if(rule.roomId===id)delete policy.subjectRules[key];
+  }
  }
  function newProject(source,title,academicYear,copyDirectories=true){
   const year=academicYear.match(/\d{4}/)?.[0]||String(new Date().getFullYear()),sep=year+'-09-01',week=SM.monday(sep);
@@ -166,7 +324,7 @@
   return state;
  }
  const columns={
-  classes:['ID','Класс','Количество','Классный руководитель','Кабинет'],teachers:['ID','ФИО','Сокращение','Цвет','Рабочие дни','Разрешённые уроки','Доступность по дням','Правило кабинета','Кабинеты по приоритету','Запрещённые кабинеты'],subjects:['ID','Предмет','Сокращение'],rooms:['ID','Кабинет','Вместимость','Учитель'],groups:['ID','Класс','Подгруппа','Предмет','Уровень','Сокращение'],courses:['ID','Учитель','Класс','Предмет','Подгруппа','Занятий в неделю','Длительность','Кабинет','Неделя чередования'],base:['ID','Класс','День','Урок','Предмет','Учитель','Кабинет','Подгруппа','В резерве','Чередование','Выбор кабинета'],dated:['ID','Класс','Дата','Урок','Предмет','Учитель','Кабинет','Подгруппа','В резерве','Чередование','Выбор кабинета']
+  classes:['ID','Класс','Количество','Классный руководитель','Кабинет'],teachers:['ID','ФИО','Сокращение','Цвет','Рабочие дни','Разрешённые уроки','Доступность по дням','Правило кабинета','Кабинеты по приоритету','Запрещённые кабинеты'],subjects:['ID','Предмет','Сокращение'],rooms:['ID','Номер кабинета','Название','Вместимость','Учитель'],groups:['ID','Класс','Подгруппа','Предмет','Уровень','Сокращение'],courses:['ID','Учитель','Класс','Предмет','Подгруппа','Занятий в неделю','Длительность','Кабинет','Неделя чередования'],base:['ID','Класс','День','Урок','Предмет','Учитель','Кабинет','Подгруппа','В резерве','Чередование','Выбор кабинета'],dated:['ID','Класс','Дата','Урок','Предмет','Учитель','Кабинет','Подгруппа','В резерве','Чередование','Выбор кабинета']
  };
  function exportBook(db,kinds,options={}){
   const label=(key,id)=>db[key].find(x=>x.id===id)?.name||'',room=id=>label('rooms',id),policy=db.preferences?.roomPolicy||{};
@@ -175,19 +333,26 @@
    if(kind==='classes')rows=db.classes.map(c=>[c.id,c.name,c.pupilCount??c.sourcePupilCount??0,label('teachers',c.classHeadId)||c.classHeadName||'',room(c.homeRoomId||policy.classRooms?.[c.id]?.[0])]);
    if(kind==='teachers')rows=db.teachers.map(t=>{const rule=policy.teacherRules?.[t.id]||{mode:'preferred',rooms:policy.teacherRooms?.[t.id]?[policy.teacherRooms[t.id]]:[],forbidden:[]},rooms=ids=>(ids||[]).map(room).filter(Boolean).join(', ');return [t.id,t.name,t.shortName||short(t.name),t.color||'',(t.workDays||[1,2,3,4,5]).map(d=>dayNames[d]).join(', '),(t.allowedSlots||[]).join(', '),t.availability?Object.entries(t.availability).map(([d,s])=>dayNames[+d]+':'+s.join(',')).join(';'):'',rule.mode==='fixed'?'Строго':'Приоритет',rooms(rule.rooms),rooms(rule.forbidden)]});
    if(kind==='subjects')rows=db.subjects.map(s=>[s.id,s.name,db.preferences?.labels?.[s.id]||s.abbreviation||'']);
-   if(kind==='rooms')rows=db.rooms.map(r=>[r.id,r.name,r.capacity??'',label('teachers',Object.keys(policy.teacherRooms||{}).find(t=>policy.teacherRooms[t]===r.id))]);
+   if(kind==='rooms')rows=db.rooms.map(r=>{
+    const {number,title}=roomDetails(r);
+    const assigned=db.teachers.find(t=>{
+     const rule=policy.teacherRules?.[t.id];
+     return rule?rule.mode==='fixed'&&rule.rooms?.[0]===r.id:policy.teacherRooms?.[t.id]===r.id;
+    });
+    return [r.id,number,title,r.capacity??'',assigned?.name||''];
+   });
    if(kind==='groups')rows=db.groups.map(g=>[g.id,label('classes',g.classId),g.name,label('subjects',g.subjectId),g.level||'',g.shortName||'']);
    if(kind==='courses')rows=db.courses.map(c=>[c.id,label('teachers',c.teacherId),label('classes',c.classId),label('subjects',c.subjectId),c.groupName||label('groups',c.groupId),courseCount(c),c.length||1,room(c.roomId),Number.isInteger(courseCount(c))?'':c.cyclePhase?'II':'I']);
    if(kind==='base'||kind==='dated'){const E=root.ScheduleEngine||(typeof require!=='undefined'?require('./engine.js'):null),from=options.from||SM.anchor(db),to=options.to||SM.add(from,6);let ls=kind==='dated'?E.effectiveBetween(db,from,to):E.effective({...db,basePreview:true,baseSchedule:null,lessons:SM.template(db),extraLessons:[],overrides:{},calendar:[],absences:[]});rows=ls.filter(l=>!l.cancelled).map(l=>[l.id,label('classes',l.classId),kind==='base'?dayNames[SM.day(l.date)]:l.date,l.slot,label('subjects',l.subjectId),label('teachers',l.teacherId),room(l.roomId),l.groupName||label('groups',l.groupId),l.parked?'да':'нет',l.cycleWeeks===2?(l.cyclePhase?'II':'I'):'',l.roomMode||'auto'])}
    return {name:names[kind],rows:[columns[kind],...rows.map(r=>r.map(x=>String(x??'')))]};
   });return {sheets};
  }
- const aliases={id:['id','код','идентификатор'],name:['фио','название','наименование','name'],short:['сокращение','краткоеназвание','shortname','abbreviation'],count:['количество','количествоучеников','учеников','pupilcount'],teacher:['учитель','преподаватель','teacher','teacherid','фиоучителя'],class:['класс','class','classid'],subject:['предмет','subject','subjectid'],group:['подгруппа','профиль','group','groupname'],room:['кабинет','room','roomid'],color:['цвет','color'],days:['рабочиедни','дни','днинедели','workdays'],slots:['разрешенныеуроки','уроки','allowedslots'],availability:['доступностьподням','availability'],roomRule:['правилокабинета','roomrule'],roomPriority:['кабинетыпоприоритету','приоритетныекабинеты','roompriority'],roomForbidden:['запрещенныекабинеты','roomforbidden'],capacity:['вместимость','capacity'],level:['уровень','level'],head:['классныйруководитель','classhead'],weeklyCount:['занятийвнеделю','количествозанятий','количествовнеделю','weeklycount'],hours:['часоввнеделю','часов','внеделю','weeklyhours'],length:['длительность','длина','длинаблока','length'],day:['день','деньнедели','weekday'],date:['дата','date'],slot:['урок','номерурока','slot'],parked:['врезерве','parked'],phase:['чередование','неделячередования','cyclephase'],roomMode:['выборкабинета','roommode']};
+ const aliases={roomNumber:['номеркабинета','номераудитории','roomnumber'],id:['id','код','идентификатор'],name:['фио','название','наименование','name'],short:['сокращение','краткоеназвание','shortname','abbreviation'],count:['количество','количествоучеников','учеников','pupilcount'],teacher:['учитель','преподаватель','teacher','teacherid','фиоучителя'],class:['класс','class','classid'],subject:['предмет','subject','subjectid'],group:['подгруппа','профиль','group','groupname'],room:['кабинет','room','roomid'],color:['цвет','color'],days:['рабочиедни','дни','днинедели','workdays'],slots:['разрешенныеуроки','уроки','allowedslots'],availability:['доступностьподням','availability'],roomRule:['правилокабинета','roomrule'],roomPriority:['кабинетыпоприоритету','приоритетныекабинеты','roompriority'],roomForbidden:['запрещенныекабинеты','roomforbidden'],capacity:['вместимость','capacity'],level:['уровень','level'],head:['классныйруководитель','classhead'],weeklyCount:['занятийвнеделю','количествозанятий','количествовнеделю','weeklycount'],hours:['часоввнеделю','часов','внеделю','weeklyhours'],length:['длительность','длина','длинаблока','length'],day:['день','деньнедели','weekday'],date:['дата','date'],slot:['урок','номерурока','slot'],parked:['врезерве','parked'],phase:['чередование','неделячередования','cyclephase'],roomMode:['выборкабинета','roommode']};
  const normalizeClassName=name=>String(name||'').replace(/[А-ЯЁA-Z](?=\s*$)/u,letter=>letter.toLocaleLowerCase('ru-RU'));
  function importPlan(db,selections){
   const next=workingCopy(db),issues=[],counts={added:0,updated:0,unchanged:0},preview=[],deferredTeacherRooms=[];
   const order=['teachers','rooms','classes','subjects','groups','courses','base','dated'];selections=[...selections].sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind));
-  const ref=(key,value,required=false)=>{if(!value){if(required)throw Error('Не указано: '+(names[key]||key));return null}let found=by(next[key],value);if(!found){const original=by(db[key],value);if(original)found=next[key].find(x=>x.id===original.id)}if(!found&&key==='rooms'){const matches=next.rooms.filter(r=>String(r.name).match(/^\s*(?:каб(?:инет)?\.?\s*)?(\d+[а-яa-z]?)/i)?.[1]===value);if(matches.length===1)found=matches[0]}if(!found&&key==='teachers'){const matches=next.teachers.filter(t=>norm(short(t.name))===norm(value));if(matches.length===1)found=matches[0]}if(!found)throw Error('Не найдено в справочнике «'+names[key]+'»: '+value);return found};
+  const ref=(key,value,required=false)=>{if(!value){if(required)throw Error('Не указано: '+(names[key]||key));return null}let found=by(next[key],value);if(!found){const original=by(db[key],value);if(original)found=next[key].find(x=>x.id===original.id)}if(!found&&key==='rooms'){const matches=next.rooms.filter(r=>norm(roomDetails(r).number)===norm(value));if(matches.length===1)found=matches[0]}if(!found&&key==='teachers'){const matches=next.teachers.filter(t=>norm(short(t.name))===norm(value));if(matches.length===1)found=matches[0]}if(!found)throw Error('Не найдено в справочнике «'+names[key]+'»: '+value);return found};
   for(const {kind,sheet}of selections){
    if(!columns[kind]){issues.push('Не выбран раздел для листа '+sheet.name);continue}
    const rows=sheet.rows||[],header=rows[0]||[],map={};header.forEach((name,i)=>{for(const [key,variants]of Object.entries(aliases))if(variants.some(v=>norm(v)===norm(name)))map[key]=i});
@@ -200,17 +365,34 @@
     try{
      let old,record,result='';
      if(['classes','teachers','subjects','rooms','groups'].includes(kind)){
-      const name=kind==='classes'?normalizeClassName(get('name')):get('name');if(!name)throw Error('Нет названия / ФИО');
+      const room=kind==='rooms'?(map.roomNumber!==undefined?
+       roomRecord(get('roomNumber'),get('name')):roomRecord(...Object.values(roomDetails({name:get('name')})))):null;
+      const name=room?.name||(kind==='classes'?normalizeClassName(get('name')):get('name'));
+      if(!name)throw Error('Нет названия / ФИО');
       const cl=kind==='groups'?ref('classes',get('class'),true):null;
-      old=next[kind].find(x=>x.id===get('id'))||next[kind].find(x=>norm(x.name)===norm(name)&&(kind!=='groups'||x.classId===cl.id));record={...old,id:old?.id||get('id')||uid(kind),name,studioEdited:true};
+      old=next[kind].find(x=>x.id===get('id'))||next[kind].find(x=>norm(x.name)===norm(name)&&(kind!=='groups'||x.classId===cl.id));
+      record={...old,id:old?.id||get('id')||uid(kind),name,studioEdited:true};
+      if(room){
+       const match=room.number&&next.rooms.some(r=>r.id!==record.id&&norm(roomDetails(r).number)===norm(room.number));
+       if(match&&roomDetails(old).number!==room.number)throw Error('Кабинет с таким номером уже существует');
+       Object.assign(record,room);
+      }
       if(kind==='teachers'){Object.assign(record,{shortName:get('short')||old?.shortName||short(name),color:get('color')||old?.color,workDays:get('days')?workDays(get('days')):old?.workDays||[1,2,3,4,5],allowedSlots:get('slots')?slots(get('slots')):old?.allowedSlots||[1,2,3,4,5,6,7,8]});if(record.color&&!/^#[0-9a-f]{6}$/i.test(record.color))throw Error('Цвет должен иметь вид #91b4dd');if(get('availability'))record.availability=availability(get('availability'));if(map.roomRule!==undefined||map.roomPriority!==undefined||map.roomForbidden!==undefined){const list=k=>get(k).split(/[,;]/).map(x=>x.trim()).filter(Boolean),roomNames=list('roomPriority'),forbiddenNames=list('roomForbidden'),mode=/^(строго|fixed)$/i.test(get('roomRule'))?'fixed':'preferred';if(mode==='fixed'&&roomNames.length!==1)throw Error('Для строгого кабинета укажите ровно один кабинет');if(roomNames.some(r=>forbiddenNames.includes(r)))throw Error('Кабинет одновременно приоритетный и запрещённый');deferredTeacherRooms.push({teacherId:record.id,mode,roomNames,forbiddenNames,sheet:sheet.name,row:n+1})}}
       if(kind==='classes')Object.assign(record,{pupilCount:num('count',old?.pupilCount??old?.sourcePupilCount??0,0,100),grade:parseInt(name)||1,classHeadId:ref('teachers',get('head'))?.id||old?.classHeadId||null,homeRoomId:ref('rooms',get('room'))?.id||old?.homeRoomId||null});
       if(kind==='subjects'){record.abbreviation=get('short')||old?.abbreviation||name;next.preferences.labels??={};next.preferences.labels[record.id]=record.abbreviation}
       if(kind==='groups')Object.assign(record,{classId:cl.id,subjectId:ref('subjects',get('subject'),true).id,shortName:get('short')||old?.shortName||name,level:get('level')||old?.level||'Базовый'});
-      if(kind==='rooms'){record.capacity=num('capacity',old?.capacity||0,0,1000);const t=ref('teachers',get('teacher'));if(t){next.preferences.roomPolicy??={schema:1,enabled:false};next.preferences.roomPolicy.teacherRooms??={};next.preferences.roomPolicy.teacherRooms[t.id]=record.id}}
+      if(kind==='rooms'){
+       record.capacity=num('capacity',old?.capacity||0,0,1000);
+       if(map.teacher!==undefined){
+        const teacher=ref('teachers',get('teacher'));
+        next.preferences.roomPolicy??={schema:1,enabled:false};
+        setRoomTeacher(next.preferences.roomPolicy,record.id,teacher?.id);
+       }
+       if(!old&&next.preferences.roomPolicy?.pool)next.preferences.roomPolicy.pool.push(record.id);
+      }
       const index=next[kind].findIndex(x=>x.id===record.id);if(index<0)next[kind].push(record);else next[kind][index]=record;
       if(kind==='teachers'&&old)next.classes.forEach(c=>{if(c.classHeadId===record.id||c.classHeadName===old.name){c.classHeadId=record.id;c.classHeadName=record.name}});
-      if(kind==='groups')next.courses.forEach(c=>{if(c.groupId===record.id)Object.assign(c,{classId:record.classId,subjectId:record.subjectId,groupName:record.name,studioEdited:true})});
+      if(kind==='groups'&&old)syncGroup(next,old,record);
       if(kind==='classes'&&record.homeRoomId){next.preferences.roomPolicy??={schema:1,enabled:false};next.preferences.roomPolicy.classRooms??={};next.preferences.roomPolicy.classRooms[record.id]=[record.homeRoomId]}
       result=old?(equal({...old,studioEdited:true},record)?'unchanged':'updated'):'added';
      }else if(kind==='courses'){
@@ -243,6 +425,6 @@
   }catch(e){issues.push(pending.sheet+', строка '+pending.row+': '+e.message)}
   return {next,issues,counts,preview};
  }
- const api={names,columns,slots,weekday,availability,courseCount,workingCopy,upsertCourse,removeCourse,newProject,historyEntry,restoreHistory,historyState,exportBook,importPlan,short,fields};
+ const api={names,columns,slots,weekday,availability,courseCount,workingCopy,upsertCourse,removeCourse,removeDirectory,syncGroup,roomDetails,roomRecord,setRoomTeacher,newProject,historyEntry,restoreHistory,historyState,exportBook,importPlan,short,fields};
  root.ProjectModel=api;if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

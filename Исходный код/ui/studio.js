@@ -13,7 +13,7 @@ function studioPrintDate(){
 }
 const studioFields=['classes','teachers','rooms','subjects','courses','groups','teacherSubjects','baseSchedule'];
 const studioEditableBefore=editable;
-editable=function(){return {...studioEditableBefore(),...Object.fromEntries(studioFields.map(k=>[k,structuredClone(db[k]??(k==='baseSchedule'?null:[]))])),preferences:structuredClone(settings)}};
+editable=function(extra=[]){return {...studioEditableBefore(),...Object.fromEntries([...studioFields,...extra].map(k=>[k,structuredClone(db[k]??(k==='baseSchedule'?null:[]))])),preferences:structuredClone(settings)}};
 function studioHistoryScope(roomOnly=false){
  if(route!=='schedule')return route;
  const axis=roomOnly&&['classes','general'].includes(studioAxis)?'rooms':studioAxis;
@@ -25,8 +25,8 @@ function studioHistoryIndex(entries){
 }
 const studioHistoryOrder=new WeakMap();
 let studioHistorySequence=0;
-transact=function(label,fn,scope=studioHistoryScope()){
- const before=editable();fn();const entry=ProjectModel.historyEntry(label,before,editable());
+transact=function(label,fn,scope=studioHistoryScope(),extra=[]){
+ const before=editable(extra);fn();const entry=ProjectModel.historyEntry(label,before,editable(extra));
  if(!entry)return;
  entry.scope=scope;
  studioRedo=studioRedo.filter(previous=>previous.scope!==scope);

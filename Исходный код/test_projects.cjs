@@ -50,3 +50,41 @@ const retention=P.historyEntry('Настройки кабинета',{preference
 assert.deepEqual(P.historyState({preferences:{roomPolicy:{enabled:true},printLayout:{schema:3}}},retention).preferences,{roomPolicy:{enabled:false},printLayout:{schema:3}});
 const added=P.historyEntry('Добавлен урок',{extraLessons:[]},{extraLessons:[movedRow]});
 assert.equal(P.historyState({extraLessons:[movedRow],overrides:{lesson:{roomId:'r2'}}},added),null);
+
+{
+ const d=fixture(),course={id:'linked',teacherId:'t1',classId:'c1',subjectId:'s1',groupId:'g1',roomId:'r1',weeklyCount:1,length:1};
+ P.upsertCourse(d,course);
+ const from=d.baseSchedule.lessons[0],dated=from.id+'@2026-09-21',nextDate=from.id+'@2026-09-28';
+ d.overrides[dated]={...from,id:dated,date:'2026-09-21',teacherId:'t2',substitutedTeacherId:'t1'};
+ d.overrides[nextDate]={...from,id:nextDate,date:'2026-09-28'};
+ P.upsertCourse(d,{...course,subjectId:'s2',groupId:null});
+ assert.equal(d.overrides[dated].teacherId,'t2');
+ assert.equal(d.overrides[dated].subjectId,'s2');
+ assert.equal(d.overrides[nextDate].subjectId,'s2');
+ assert.deepEqual(d.teacherSubjects,[{teacherId:'t1',subjectId:'s2'}]);
+ P.upsertCourse(d,{...course,subjectId:'s2',groupId:null,roomId:null});
+ assert.equal(d.baseSchedule.lessons[0].roomMode,'auto');
+ assert.equal(d.overrides[dated].roomId,null);
+ d.preferences.roomPolicy={pool:['r1'],teacherRules:{t1:{mode:'fixed',rooms:['r1'],forbidden:[]}},teacherRooms:{t1:'r1'},subjectRules:{s2:{mode:'fixed',roomId:'r1'}}};
+ P.removeDirectory(d,'rooms','r1');
+ assert.equal(d.baseSchedule.lessons[0].roomId,null);
+ assert.equal(d.overrides[dated].roomId,null);
+ assert.equal(d.preferences.roomPolicy.teacherRules.t1.mode,'none');
+ assert.deepEqual(d.preferences.roomPolicy.subjectRules,{});
+ P.removeDirectory(d,'teachers','t1');
+ assert.equal(d.courses[0].teacherId,null);
+ assert.equal(d.overrides[nextDate].teacherId,null);
+ P.removeDirectory(d,'subjects','s2');
+ assert.deepEqual(d.courses,[]);
+ assert.deepEqual(d.baseSchedule.lessons,[]);
+ assert.deepEqual(d.overrides,{});
+}
+{
+ const d=fixture();
+ d.rooms=[{id:'r1',name:'12а (Лаборатория)'}];
+ const [sheet]=P.exportBook(d,['rooms']).sheets;
+ assert.deepEqual(sheet.rows[1].slice(1,3),['12а','Лаборатория']);
+ const plan=P.importPlan(d,[{kind:'rooms',sheet}]);
+ assert.deepEqual(plan.issues,[]);
+ assert.deepEqual(P.roomDetails(plan.next.rooms[0]),{number:'12а',title:'Лаборатория'});
+}

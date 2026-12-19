@@ -23,20 +23,57 @@ renderDirectory=function(){
  $('#heading-actions').innerHTML=`<button id="directory-add" class="primary">Добавить</button>`;
  $('#controls').innerHTML=`<div class="directory-tabs">${Object.entries(directoryNames).map(([k,n])=>`<button data-dir-tab="${k}" class="${studioDirectory===k?'primary':''}">${n}</button>`).join('')}</div>`;
  const rows=db[studioDirectory].filter(x=>!studioSearch||[x.name,x.shortName,lookup('classes',x.classId)?.name].join(' ').toLowerCase().includes(studioSearch.toLowerCase()));
- const columns={classes:['Класс','Количество','Классный руководитель','Закреплённый кабинет'],groups:['Класс','Название подгруппы / профиля','Предмет деления','Уровень'],teachers:['ФИО','Сокращение','Цвет','Нагрузка, ч/нед.','Рабочие дни','Разрешённые уроки'],rooms:['Название','Вместимость','Закреплённый учитель'],subjects:['Название','Сокращение','Всего часов в неделю','Кабинет']}[studioDirectory];
+ const columns={classes:['Класс','Количество','Классный руководитель','Закреплённый кабинет'],groups:['Класс','Название подгруппы / профиля','Предмет деления','Уровень'],teachers:['ФИО','Сокращение','Цвет','Нагрузка, ч/нед.','Рабочие дни','Разрешённые уроки'],rooms:['Номер','Название','Вместимость','Закреплённый учитель'],subjects:['Название','Сокращение','Всего часов в неделю','Кабинет']}[studioDirectory];
  function cells(x){
   if(studioDirectory==='classes')return [x.name,x.pupilCount??x.sourcePupilCount??0,directoryHead(x),directoryRoom(x)];
   if(studioDirectory==='groups')return [lookup('classes',x.classId)?.name||'—',x.name,lookup('subjects',x.subjectId)?.name||'—',x.level||'Базовый'];
   if(studioDirectory==='teachers')return [x.name,studioTeacher(x.id),{color:x.color||W.teacherColor(x.id,db)},directoryHours(null,x.id),(x.workDays||[1,2,3,4,5]).map(d=>days[d]).join(', '),directorySlots(x)];
-  if(studioDirectory==='rooms')return [x.name,x.capacity??'—',directoryFixedRoomTeachers(x.id).map(t=>studioTeacher(t.id)).join(', ')||'—'];
+  if(studioDirectory==='rooms'){
+   const {number,title}=ProjectModel.roomDetails(x);
+   return [number||'—',title||'—',x.capacity??'—',directoryFixedRoomTeachers(x.id).map(t=>studioTeacher(t.id)).join(', ')||'—'];
+  }
   return [x.name,settings.labels[x.id]||x.abbreviation||'—',directoryHours(x.id),directorySubjectRoom(x.id)];
  }
- $('#view').innerHTML=`<div class="directory-tools"><input id="studio-directory-search" type="search" placeholder="Поиск" aria-label="Поиск по справочнику" value="${h(studioSearch)}"><span class="hint">${rows.length} записей · изменения сохраняются автоматически</span></div><div class="table-wrap"><table class="data-table directory-editor-table"><thead><tr>${columns.map(c=>`<th>${c}</th>`).join('')}<th></th></tr></thead><tbody>${rows.map(x=>`<tr>${cells(x).map(v=>`<td>${v&&typeof v==='object'?`<span class="color-chip" style="background:${h(v.color)}" aria-label="Цвет учителя"></span>`:h(v)}</td>`).join('')}<td><button data-dir-edit="${h(x.id)}">Изменить</button></td></tr>`).join('')}</tbody></table></div>`;
+ $('#view').innerHTML=`<div class="directory-tools"><input id="studio-directory-search" type="search" placeholder="Поиск" aria-label="Поиск по справочнику" value="${h(studioSearch)}"><span class="hint">${rows.length} записей · изменения сохраняются автоматически</span></div><div class="table-wrap"><table class="data-table directory-editor-table"><thead><tr>${columns.map(c=>`<th>${c}</th>`).join('')}<th></th></tr></thead><tbody>${rows.map(x=>`<tr>${cells(x).map(v=>`<td>${v&&typeof v==='object'?`<span class="color-chip" style="background:${h(v.color)}" aria-label="Цвет учителя"></span>`:h(v)}</td>`).join('')}<td><button data-dir-edit="${h(x.id)}">Изменить</button> <button data-dir-delete="${h(x.id)}" aria-label="Удалить ${h(x.name)}">Удалить</button></td></tr>`).join('')}</tbody></table></div>`;
  $$('[data-dir-tab]').forEach(b=>b.onclick=()=>{studioDirectory=b.dataset.dirTab;studioSearch='';render()});
  $('#directory-add').onclick=()=>editDirectory(studioDirectory);
  $$('[data-dir-edit]').forEach(b=>b.onclick=()=>editDirectory(studioDirectory,b.dataset.dirEdit));
+ $$('[data-dir-delete]').forEach(b=>b.onclick=()=>deleteDirectory(studioDirectory,b.dataset.dirDelete));
  $('#studio-directory-search').oninput=e=>{studioSearch=e.target.value;const pos=e.target.selectionStart;renderDirectory();$('#studio-directory-search').focus();$('#studio-directory-search').setSelectionRange(pos,pos)};
 };
+function deleteDirectory(kind,id){
+ const row=lookup(kind,id);
+ if(!row)return;
+ const effect={
+  classes:'Будут удалены уроки, подгруппы, нагрузка и отметки об отсутствии этого класса.',
+  subjects:'Будут удалены уроки и нагрузка по этому предмету. Правило кабинета предмета будет снято.',
+  groups:'Будут удалены уроки и нагрузка этой подгруппы.',
+  teachers:'Уроки и нагрузка сохранятся без назначения учителя. Его отсутствия и закрепления кабинетов будут сняты.',
+  rooms:'Назначения и закрепления этого кабинета будут сняты. Уроки сохранятся.'
+ }[kind];
+ dialog('Удалить запись?',`<p><strong>${h(row.name)}</strong></p><p>${effect}</p><p class="hint">Действие можно отменить в истории изменений.</p>`,[
+  {text:'Отмена',action:()=>$('#dialog').close()},
+  {text:'Удалить',class:'danger',action:()=>{
+   $('#dialog').close();
+   transact('Удаление из справочника · '+row.name,()=>{
+    const work={...db,preferences:settings};
+    ProjectModel.removeDirectory(work,kind,id);
+    Object.assign(db,work);
+    if(kind==='classes'){
+     if(classFilter===id)classFilter='';
+     if(coverClass===id)coverClass='';
+     selectedClasses?.delete(id);
+     if(directoryCourseClass===id)directoryCourseClass='';
+    }
+    if(kind==='teachers'){
+     if(teacherFilter===id)teacherFilter='';
+     if(coverTeacher===id)coverTeacher='';
+     if(directoryCourseTeacher===id)directoryCourseTeacher='';
+    }
+   },studioHistoryScope(),['lessons','calendar','calls','discardedReserveIds']);
+  }}
+ ]);
+}
 function dirInput(key,title,value='',type='text',extra=''){return `<label>${title}<input id="dir-${key}" type="${type}" value="${h(value)}" ${extra}></label>`}
 function dirSelect(key,title,rows,current,empty){return `<label>${title}<select id="dir-${key}">${options(rows,current,empty)}</select></label>`}
 function editDirectory(kind,id=null,initial={},back=null){
@@ -46,7 +83,10 @@ function editDirectory(kind,id=null,initial={},back=null){
  if(kind==='classes')body=dirInput('name','Название класса',old.name)+dirInput('count','Количество учеников',old.pupilCount??old.sourcePupilCount??0,'number','min="0" max="100"')+dirSelect('head','Классный руководитель',db.teachers,old.classHeadId||db.teachers.find(t=>t.name===old.classHeadName)?.id,'Не назначен')+dirSelect('room','Закреплённый кабинет',db.rooms,previousClassRoom,'Не закреплён');
  if(kind==='groups')body=dirSelect('class','Класс',db.classes,old.classId)+dirInput('name','Название подгруппы / профиля',old.name)+dirInput('short','Краткое название',old.shortName)+dirSelect('subject','Предмет деления',db.subjects,old.subjectId)+dirInput('level','Уровень',old.level||'Базовый');
  if(kind==='teachers')body=dirInput('name','ФИО',old.name)+dirInput('short','Фамилия и инициалы',old.shortName||short(old.name||''))+dirInput('color','Цвет карточек',old.color||'#91b4dd','color')+dirInput('slots','Разрешённые уроки (например, 3-5 или 1, 3, 5)',old.allowedSlots?.join(', ')||'1-8')+`<div class="full"><p>Рабочие дни</p><div class="week-days">${[1,2,3,4,5,6,0].map(d=>`<label><input type="checkbox" data-work-day="${d}" ${(old.workDays||[1,2,3,4,5]).includes(d)?'checked':''}>${days[d]}</label>`).join('')}</div></div><label>Правило кабинета<select id="dir-room-mode"><option value="preferred" ${roomRule.mode!=='fixed'?'selected':''}>Приоритетный порядок</option><option value="fixed" ${roomRule.mode==='fixed'?'selected':''}>Строго один кабинет</option></select></label>${dirInput('room-priority','Кабинеты по приоритету',roomNumbers(roomRule.rooms),'text','placeholder="Например: 2, 3, 15"')}${dirInput('room-forbidden','Запрещённые кабинеты',roomNumbers(roomRule.forbidden),'text','placeholder="Например: 8, 9"')}<p class="hint full">Пустые поля необязательны. Приоритет задаётся слева направо. Автоподбор старается не переводить учителя между кабинетами в течение дня.</p>`;
- if(kind==='rooms')body=dirInput('name','Название',old.name)+dirInput('capacity','Вместимость',old.capacity??0,'number','min="0" max="1000"')+dirSelect('teacher','Строго закреплённый учитель',db.teachers,directoryFixedRoomTeachers(old.id)[0]?.id,'Не закреплён');
+ if(kind==='rooms'){
+  const {number,title}=ProjectModel.roomDetails(old);
+  body=dirInput('number','Номер кабинета',number)+dirInput('name','Название кабинета',title)+dirInput('capacity','Вместимость',old.capacity??0,'number','min="0" max="1000"')+dirSelect('teacher','Строго закреплённый учитель',db.teachers,directoryFixedRoomTeachers(old.id)[0]?.id,'Не закреплён');
+ }
  if(kind==='subjects'){
   const rule=policy.subjectRules?.[old.id],current=rule?.mode==='fixed'?'room:'+rule.roomId:rule?.mode==='none'?'none':'auto';
   const choices=[{id:'auto',name:'Подбирать автоматически'},{id:'none',name:'Без кабинета'},...db.rooms.map(r=>({id:'room:'+r.id,name:r.name}))];
@@ -58,7 +98,12 @@ function editDirectory(kind,id=null,initial={},back=null){
  if(kind==='teachers'&&id){const cs=db.courses.filter(c=>c.teacherId===id);extra=`<div class="inline-tools"><h3>Уроки / нагрузка: ${directoryHours(null,id)} ч/нед.</h3><button id="dir-add-course">Добавить урок</button></div><p class="hint">Новый урок появится в нижней области основного расписания. Длина 2 — блок из двух последовательных уроков.</p><table class="teacher-courses"><thead><tr><th>Предмет</th><th>Класс / подгруппа</th><th>В неделю</th><th>Длина</th><th></th></tr></thead>${cs.map(c=>`<tr><td>${h(lookup('subjects',c.subjectId)?.name)}</td><td>${h(lookup('classes',c.classId)?.name)} ${h(c.groupName||'Весь класс')}</td><td>${+c.weeklyHours||0}</td><td>${c.length||1}</td><td><button data-edit-course="${c.id}">Изменить</button></td></tr>`).join('')}</table>`}
  dialog((id?'Изменить: ':'Добавить: ')+(directoryNames[kind]||kind),`<div class="directory-form">${body}</div>${extra}<p id="dir-error" class="error" role="alert"></p>`,[{text:'Отмена',action:()=>back?back():$('#dialog').close()},{text:'Сохранить',class:'primary',action:()=>{
   try{
-   const next={...old,studioEdited:true,name:kind==='classes'?classLabel(val('name')):val('name')};if(!next.name)throw Error('Укажите название / ФИО');
+   const next={...old,studioEdited:true,name:kind==='classes'?classLabel(val('name')):val('name')};
+   if(kind==='rooms'){
+    Object.assign(next,ProjectModel.roomRecord(val('number'),val('name')));
+    if(next.number&&next.number!==ProjectModel.roomDetails(old).number&&db.rooms.some(r=>r.id!==old.id&&ProjectModel.roomDetails(r).number.toLowerCase()===next.number.toLowerCase()))throw Error('Кабинет с таким номером уже существует');
+   }
+   if(!next.name)throw Error('Укажите название / ФИО');
    if(db[kind].some(x=>x.id!==old.id&&x.name.toLowerCase()===next.name.toLowerCase()&&(kind!=='groups'||x.classId===val('class'))))throw Error('Такая запись уже существует');
    let exclusiveRoom=false,subjectRoomRule=null;
    if(kind==='classes'){
@@ -69,7 +114,10 @@ function editDirectory(kind,id=null,initial={},back=null){
     if(owner&&owner!==next.id&&(exclusiveRoom||homeRoomId!==previousClassRoom))throw Error('Кабинет доступен только классу '+(lookup('classes',owner)?.name||owner));
     Object.assign(next,{pupilCount:n,sourcePupilCount:n,grade:parseInt(next.name)||1,classHeadId:val('head')||null,classHeadName:lookup('teachers',val('head'))?.name||'',homeRoomId});
    }
-   if(kind==='groups')Object.assign(next,{classId:val('class'),subjectId:val('subject'),level:val('level'),shortName:val('short')});
+   if(kind==='groups'){
+    if(!lookup('classes',val('class'))||!lookup('subjects',val('subject')))throw Error('Выберите класс и предмет деления');
+    Object.assign(next,{classId:val('class'),subjectId:val('subject'),level:val('level'),shortName:val('short')});
+   }
    if(kind==='teachers'){
     const slots=new Set();for(const part of val('slots').split(/[,;\s]+/).filter(Boolean)){const m=part.match(/^(\d+)(?:-(\d+))?$/);if(!m)throw Error('Уроки: используйте номера или диапазон 3-5');const a=+m[1],b=+(m[2]||m[1]);if(a<1||b>20||b<a)throw Error('Номера уроков от 1 до 20');for(let n=a;n<=b;n++)slots.add(n)}
     const workDays=$$('[data-work-day]:checked').map(e=>+e.dataset.workDay);if(!workDays.length||!slots.size)throw Error('Выберите рабочие дни и разрешённые уроки');Object.assign(next,{shortName:val('short')||short(next.name),color:val('color'),allowedSlots:[...slots].sort((a,b)=>a-b),workDays});
@@ -116,11 +164,11 @@ function editDirectory(kind,id=null,initial={},back=null){
      }
     }
     if(kind==='teachers'){db.classes.forEach(c=>{if(c.classHeadId===next.id||c.classHeadName===old.name){c.classHeadId=next.id;c.classHeadName=next.name}});settings.roomPolicy??={schema:1,enabled:true,pool:db.rooms.map(r=>r.id)};settings.roomPolicy.enabled=true;settings.roomPolicy.teacherRules??={};settings.roomPolicy.teacherRooms??={};settings.roomPolicy.teacherRules[next.id]=selectedTeacherRule;if(selectedTeacherRule.rooms[0])settings.roomPolicy.teacherRooms[next.id]=selectedTeacherRule.rooms[0];else delete settings.roomPolicy.teacherRooms[next.id]}
-    if(kind==='groups')db.courses.forEach(c=>{if(c.groupId===next.id){Object.assign(c,{classId:next.classId,subjectId:next.subjectId,groupName:next.name,level:next.level,studioEdited:true})}});
+    if(kind==='groups'&&id)ProjectModel.syncGroup(db,old,next);
     if(kind==='rooms'){
-     const p=settings.roomPolicy;p.teacherRooms??={};p.teacherRules??={};
-     for(const t of db.teachers){const rule=p.teacherRules[t.id];if(rule?rule.mode==='fixed'&&rule.rooms?.[0]===next.id:p.teacherRooms[t.id]===next.id){delete p.teacherRooms[t.id];delete p.teacherRules[t.id]}}
-     if(selectedRoomTeacher){p.teacherRooms[selectedRoomTeacher]=next.id;p.teacherRules[selectedRoomTeacher]={mode:'fixed',rooms:[next.id]}}
+     const p=settings.roomPolicy;
+     if(!id&&p.pool&&!p.pool.includes(next.id))p.pool.push(next.id);
+     ProjectModel.setRoomTeacher(p,next.id,selectedRoomTeacher);
     }
    });
    $('#dialog').close();if(back)back();

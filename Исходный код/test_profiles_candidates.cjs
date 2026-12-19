@@ -41,4 +41,21 @@ assert.equal(E.optimize(db,l.date,{compact:false,cancelUnresolved:true}).patches
 db.absences=[];db.lessons.push({...l,id:'busy',teacherId:'same',classId:'other'});
 assert.equal(E.candidates(l,db).find(x=>x.teacher.id==='same').busy,true);
 assert.equal(E.subjectFamily('Медицинская статистика'),null);
+const M=require('./ui/project-model.js');
+const subjectDb={...structuredClone(db),
+ courses:[{id:'new',teacherId:'history',classId:'c',subjectId:'bio',weeklyHours:1}],
+ baseSchedule:{week:'2026-09-21',lessons:[]},
+ teacherSubjects:[{teacherId:'history',subjectId:'hist'}]};
+assert.deepEqual(E.candidates({...l,subjectId:'hist'},subjectDb),[],'old qualifications leaked into current workload');
+assert.deepEqual(E.candidates({...l,subjectId:'bio'},subjectDb).map(c=>c.teacher.id),['history']);
+M.removeCourse(subjectDb,'new');
+assert.deepEqual(E.candidates({...l,subjectId:'bio'},subjectDb),[],'deleting the last course left a candidate');
+const cancelled={...l,cancelled:true,suspended:true,parked:true};
+assert.equal(E.candidates(cancelled,db).find(c=>c.teacher.id==='same').busy,true,'a cancelled lesson still needs a free substitute');
+const dated={...l,id:'base@2026-09-21'};
+const recurring={...db,lessons:[],overrides:{},baseSchedule:{week:l.date,lessons:[{...l,id:'base'}]}};
+const replacement=E.replacementLesson({...dated,cancelled:true},'related',recurring);
+const result=E.patchedDB(recurring,[{id:dated.id,before:dated,after:replacement}]);
+assert.equal(result.extraLessons.length,0);
+assert.equal(E.effectiveRows(result,l.date,l.date).filter(x=>x.id===dated.id).length,1);
 console.log('Profile mapping, empty lanes, shared lessons, subject-only replacements, absences and optimizer: passed');

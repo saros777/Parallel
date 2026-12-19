@@ -163,7 +163,7 @@ function showLesson(id,initial){
  <label class="checkbox-line"><input type="checkbox" id="edit-locked" ${old.locked?'checked':''}>Закрепить урок</label>
  </div><p class="hint">Подгруппы «1» и «2» считаются непересекающимися. Для произвольных названий состав не угадывается. Разделение: задайте первую подгруппу и добавьте второй урок в тот же слот.</p>
  <h3>Кандидаты на замену</h3><p class="hint">Проверены по расписанию и введенным отсутствиям. Свободный слот не гарантирует согласие учителя. Приоритет: свой предмет, затем знакомый класс.</p>
- <div id="candidate-list">${allowed.slice(0,6).map(x=>`<div class="candidate"><div>${h(x.teacher.name)}<small>${h(x.qualification)}${x.known?' · знаком с классом':''}</small></div><button data-candidate="${x.teacher.id}">Выбрать</button></div>`).join('')||'<p>Нет свободных учителей этого или смежного предмета.</p>'}</div><p class="hint">Предлагаются только преподаватели этого или смежного предмета. При изменении даты, слота или предмета кандидаты пересчитываются.</p>`;
+ <div id="candidate-list">${allowed.slice(0,6).map(x=>`<div class="candidate"><div>${h(x.teacher.name)}<small>${h(x.qualification)}</small></div><button data-candidate="${x.teacher.id}">Выбрать</button></div>`).join('')||'<p>Нет свободных учителей этого или смежного предмета.</p>'}</div><p class="hint">Предлагаются только преподаватели этого или смежного предмета. При изменении даты, слота или предмета кандидаты пересчитываются.</p>`;
  const actions=[];
  if(id)actions.push({text:old.cancelled?'Восстановить':'Отменить урок',class:'danger',action:()=>{if(old.cancelled){proposeChange(old,{cancelled:false},'Восстановление урока',()=>transact('Восстановление урока',()=>{db.overrides[id]={...db.overrides[id],cancelled:false}}))}else cancelLesson(old)}});
  if(id)actions.push({text:'Добавить подгруппу',action:()=>showLesson(null,{classId:old.classId,date:old.date,slot:old.slot})});
@@ -189,7 +189,7 @@ function showLesson(id,initial){
  function updateCandidates(){
   const temp={...old,subjectId:$('#edit-subject').value,date:$('#edit-date').value,slot:+$('#edit-slot').value,time:$('#edit-start').value+' - '+$('#edit-end').value};
   const list=E.candidates(temp,db).filter(x=>!x.busy);
-  $('#candidate-list').innerHTML=list.slice(0,8).map(x=>`<div class="candidate"><div>${h(x.teacher.name)}<small>${h(x.qualification)}${x.known?' · знаком с классом':''}</small></div><button data-candidate="${x.teacher.id}">Выбрать</button></div>`).join('')||'<p>Нет свободных учителей этого или смежного предмета.</p>';
+  $('#candidate-list').innerHTML=list.slice(0,8).map(x=>`<div class="candidate"><div>${h(x.teacher.name)}<small>${h(x.qualification)}</small></div><button data-candidate="${x.teacher.id}">Выбрать</button></div>`).join('')||'<p>Нет свободных учителей этого или смежного предмета.</p>';
   $$('[data-candidate]').forEach(b=>b.onclick=()=>{$('#edit-teacher').value=b.dataset.candidate;$('#edit-teacher').dispatchEvent(new Event('change'))});
  }
  $$('[data-candidate]').forEach(b=>b.onclick=()=>{$('#edit-teacher').value=b.dataset.candidate;$('#edit-teacher').dispatchEvent(new Event('change'))});
