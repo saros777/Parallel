@@ -66,7 +66,7 @@ const sameTime={...db,classes:[...db.classes,{id:'c2',name:'5б'}],rooms:[{id:'r
  preferences:{studioSuspensions:true,roomPolicy:{enabled:true,pool:['r1'],teacherRules:{same:{mode:'fixed',rooms:['r1']}}}}};
 const busyCandidate=E.candidates(removed,sameTime).find(x=>x.teacher.id==='same');
 assert.deepEqual(busyCandidate.availability.occupied.map(x=>x.id),['already-teaching']);
-const direct=E.occupiedReplacementPatches(sameTime,[{id:l.id,before:removed,after:E.replacementLesson(removed,'same',sameTime)}]);
+const direct=E.directReplacementPatches(sameTime,[{id:l.id,before:removed,after:E.replacementLesson(removed,'same',sameTime)}]);
 assert.equal(direct[0].after.roomId,null);
 assert.equal(direct[0].after.roomDisplaced,true);
 assert.equal(direct[0].after.blockId,null);
@@ -74,11 +74,24 @@ const combined=E.effectiveBetween(E.patchedDB(sameTime,direct),l.date,l.date);
 assert.deepEqual(combined.map(row=>[row.teacherId,row.slot,row.roomId,row.suspended]),[['same',1,null,false],['same',1,'r1',false]]);
 const overlap=E.newIssues(sameTime,direct);
 assert.deepEqual(overlap.map(issue=>issue.kind),['Учитель занят одновременно']);
-assert(E.occupiedReplacementIssue(overlap[0],direct,sameTime));
-assert(!E.occupiedReplacementIssue({kind:'Кабинет занят одновременно',lessonIds:[l.id,simultaneous.id]},direct,sameTime));
-assert(!E.occupiedReplacementIssue({kind:'Пересечение класса / состава подгрупп',lessonIds:[l.id,simultaneous.id]},direct,sameTime));
+assert(E.directReplacementIssue(overlap[0],direct,sameTime));
+assert(!E.directReplacementIssue({kind:'Кабинет занят одновременно',lessonIds:[l.id,simultaneous.id]},direct,sameTime));
+const classLesson={...l,id:'same-class-group',teacherId:'related',groupName:'1-я подгруппа'};
+const overlappingClass={...sameTime,lessons:[...sameTime.lessons,classLesson]};
+const classPlan=E.directReplacementPatches(overlappingClass,[{id:l.id,before:removed,after:E.replacementLesson(removed,'same',overlappingClass)}]);
+const classIssue=E.newIssues(overlappingClass,classPlan).find(i=>i.kind==='Пересечение класса / состава подгрупп');
+assert(classIssue?.lessonIds.includes(classLesson.id));
+assert(E.directReplacementIssue(classIssue,classPlan,overlappingClass));
+assert(!E.directReplacementIssue({...classIssue,lessonIds:[classLesson.id,simultaneous.id]},classPlan,overlappingClass));
+const freePlan=E.directReplacementPatches(overlappingClass,[{
+ id:l.id,before:removed,after:E.replacementLesson(removed,'probability',overlappingClass)
+}]);
+assert(freePlan[0].after.placementForced);
+const freeIssues=E.newIssues(overlappingClass,freePlan);
+assert.deepEqual(freeIssues.map(issue=>issue.kind),['Пересечение класса / состава подгрупп']);
+assert(E.directReplacementIssue(freeIssues[0],freePlan,overlappingClass));
 sameTime.absences.push({id:'also-out',teacherId:'same',date:l.date});
-const absentReplacement=E.occupiedReplacementPatches(sameTime,direct);
+const absentReplacement=E.directReplacementPatches(sameTime,direct);
 assert.deepEqual(absentReplacement[0].after.absenceReturnIds,['also-out']);
 assert(!E.effectiveRows(E.patchedDB(sameTime,absentReplacement),l.date,l.date).find(row=>row.id===l.id).suspended);
 console.log('Profile mapping, empty lanes, shared lessons, subject-only replacements, absences and optimizer: passed');

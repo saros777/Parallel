@@ -209,16 +209,18 @@ function candidates(lesson,db,rows=effectiveRows(db,lesson.date,lesson.date)){
   return {teacher:t,busy,availability,subject,related,matchingSubjects,qualification:subject?'Преподаёт этот предмет':'Смежный: '+matchingSubjects.join(', '),score:(subject?100:0)+(explicit?5:0)};
  }).filter(Boolean).sort((a,b)=>Number(a.busy)-Number(b.busy)||b.score-a.score||a.teacher.name.localeCompare(b.teacher.name,'ru'));
 }
-function occupiedReplacementPatches(db,patches){
+function directReplacementPatches(db,patches){
  const replacementIds=new Set(patches.map(p=>p.id));
  const allocator=root.RoomAllocator;
  const result=new Map();
  for(const date of new Set(patches.map(p=>p.after.date))){
   const existing=effectiveBetween(db,date,date).filter(l=>!replacementIds.has(l.id));
   const additions=patches.filter(p=>p.after.date===date).map(p=>p.after);
+  const timetable=[...existing,...additions];
   const incoming=additions.map(lesson=>{
-   const availability=replacementAvailability(lesson,db,[...existing,...additions]);
-   if(!Object.values(availability).some(reasons=>reasons.length))return lesson;
+   const availability=replacementAvailability(lesson,db,timetable);
+   const classOverlap=timetable.some(other=>pairIssues(lesson,other,db).includes('Пересечение класса / состава подгрупп'));
+   if(!classOverlap&&!Object.values(availability).some(reasons=>reasons.length))return lesson;
    return {...lesson,placementForced:true,blockId:null,blockOffset:0,blockLength:1,
     absenceReturnFor:null,absenceReturnIds:availability.absences.map(a=>a.id)};
   });
@@ -238,9 +240,10 @@ function occupiedReplacementPatches(db,patches){
  }
  return patches.map(p=>({...p,after:result.get(p.id)}));
 }
-function occupiedReplacementIssue(issue,patches,db){
+function directReplacementIssue(issue,patches,db){
  return patches.some(({id,after})=>issue.lessonIds.includes(id)&&(
   issue.kind==='Учитель занят одновременно'||issue.kind==='Назначен отсутствующий учитель'||
+  issue.kind==='Пересечение класса / состава подгрупп'||
   (root.StudioModel?.restrictions(after,db)||[]).includes(issue.kind)
  ));
 }
@@ -396,7 +399,7 @@ function optimize(db,date,options={}){
  const patches=resolvePatches(db,[...changes.values()]);
  return {patches,unresolved,errors:newIssues(db,patches)};
 }
-const api={id,addDays,effectiveRows,effective,effectiveBetween,minutes,overlap,disjoint,sameTeachingBlock,absenceFor,absencesFor,classAbsenceFor,absenceMatches,absenceAcknowledged,absenceNotice,pairIssues,conflicts,changeIssues,candidates,teachingAssignments,replacementLesson,occupiedReplacementPatches,occupiedReplacementIssue,subjectFamily,slotInfo,rebuild,generateBase,validate,newIssues,transfer,optimize,patchedDB,resolvePatches,roomOnlyChange,profileKeys,profileNames,profileShort,classProfiles,profileAudience,profileRank,sortProfileRows,profileLines};
+const api={id,addDays,effectiveRows,effective,effectiveBetween,minutes,overlap,disjoint,sameTeachingBlock,absenceFor,absencesFor,classAbsenceFor,absenceMatches,absenceAcknowledged,absenceNotice,pairIssues,conflicts,changeIssues,candidates,teachingAssignments,replacementLesson,directReplacementPatches,directReplacementIssue,subjectFamily,slotInfo,rebuild,generateBase,validate,newIssues,transfer,optimize,patchedDB,resolvePatches,roomOnlyChange,profileKeys,profileNames,profileShort,classProfiles,profileAudience,profileRank,sortProfileRows,profileLines};
 root.ScheduleEngine=api;
 if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

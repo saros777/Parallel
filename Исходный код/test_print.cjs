@@ -19,6 +19,9 @@ assert.deepEqual(P.slotParts([physical,social,chemical],'11').map(x=>x.lesson.id
 const shared={id:'sc',profileAudience:['social','chemical']};
 assert.deepEqual(P.slotParts([physical,shared],'11').map(x=>[x.lesson?.id,x.start,x.span]),[['sc',0,2],['p',2,1]]);
 assert.deepEqual(P.slotParts([{id:'f',groupName:'Девочки'},{id:'m',groupName:'Мальчики'}],'7а').map(x=>x.lesson.id),['m','f']);
+assert.deepEqual(P.slotParts([general,{id:'first',groupName:'1-я подгруппа'}],'8а').map(x=>[x.lesson.id,x.start]),[['g',0],['first',1]]);
+assert.deepEqual(P.slotParts([{id:'first',groupName:'1-я подгруппа'},{id:'also-first',groupName:'1-я подгруппа'}],'8а').map(x=>[x.lesson.id,x.start]),[['first',0],['also-first',1]]);
+assert.deepEqual(P.slotParts([social,{id:'also-social',profileAudience:['social']}],'11').map(x=>[x.lesson.id,x.start]),[['s',0],['also-social',1]]);
 assert.deepEqual(P.slotParts([general],'11').map(x=>x.lesson.id),['g']);
 assert.equal(P.slotParts([{id:'x',suspended:true}],'5а').length,0);
 console.log('Print formatting tests passed: all '+data.rooms.length+' rooms use their leading number.');

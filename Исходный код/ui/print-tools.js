@@ -54,10 +54,20 @@
     }
     return result;
    }
-   return profiles.flatMap((profile,start)=>{const found=laneRows[start];return found.length?found.map(lesson=>({lesson,lane:profile,lanes:profiles.length,start,span:1})):[{lesson:null,lane:profile,lanes:profiles.length,start,span:1}]});
   }
-  const groupLane=l=>{const n=String(l.groupName||'').toLowerCase();if(/мальч|юнош|перв|(?:^|\D)1(?:\D|$)/.test(n))return 0;if(/девоч|втор|(?:^|\D)2(?:\D|$)/.test(n))return 1;return -1},divided=rows.some(l=>groupLane(l)>=0);
-  if(divided)return [0,1].flatMap(lane=>{const found=rows.filter(l=>groupLane(l)===lane);return found.length?found.map(lesson=>({lesson,lane,lanes:2,start:lane,span:1})):[{lesson:null,lane,lanes:2,start:lane,span:1}]});
+  const groupLane=l=>{
+   const n=String(l.groupName||'').toLowerCase();
+   if(/мальч|юнош|перв|(?:^|\D)1(?:\D|$)/.test(n))return 0;
+   if(/девоч|втор|(?:^|\D)2(?:\D|$)/.test(n))return 1;
+   return -1;
+  };
+  if(rows.length&&rows.every(l=>groupLane(l)>=0)){
+   const lanes=[0,1].map(lane=>rows.filter(l=>groupLane(l)===lane));
+   if(lanes.every(found=>found.length<=1)){
+    return lanes.map(([lesson],lane)=>({lesson:lesson||null,lane,lanes:2,start:lane,span:1}));
+   }
+  }
+  // With overlapping audiences every occurrence needs its own visible card.
   return rows.map((lesson,start)=>({lesson,lane:null,lanes:Math.max(1,rows.length),start,span:1}));
  }
  const dateLabel=date=>date.slice(8,10)+'.'+date.slice(5,7)+'.'+date.slice(2,4);

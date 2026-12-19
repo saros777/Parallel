@@ -27,7 +27,7 @@ showPrint=function(options){
  const drafts={...savedLayouts.layouts};
  let prefs={...drafts[initialView==='teachers'||initialView==='classes'?initialView:savedLayouts.view]},drawTimer,allFit=false,exporting=false;
  const native=window.DESKTOP?.native?window.go?.main?.DesktopBridge:null;
- const printVersion=window.DESKTOP?.version||'5.4.43';
+ const printVersion=window.DESKTOP?.version||'5.4.44';
  const shareMax=typeof native?.SendMAXSchedule==='function';
  const shareWeb=typeof native?.OpenChatPhoto==='function'&&typeof native?.ValidateChatDestination==='function';
  const sendMAXWeb=typeof native?.SendMAXWebPhoto==='function';

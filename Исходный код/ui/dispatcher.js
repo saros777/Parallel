@@ -57,9 +57,9 @@ undo=function(){
  const last=db.history.pop();if(!last)return;
  Object.assign(db,structuredClone(last.before));dirty=true;render();message('Отменено: '+last.label+'.');
 };
-function applyPatches(label,patches,occupiedReplacement=false){
+function applyPatches(label,patches,directReplacement=false){
  const work={...db,preferences:settings};
- const issues=E.newIssues(work,patches).filter(issue=>!occupiedReplacement||!E.occupiedReplacementIssue(issue,patches,work));
+ const issues=E.newIssues(work,patches).filter(issue=>!directReplacement||!E.directReplacementIssue(issue,patches,work));
  if(issues.length){message('Изменения не применены: '+[...new Set(issues.map(x=>x.kind))].join('; '));return false}
  const next=E.patchedDB(work,patches);
  transact(label,()=>{db.overrides=next.overrides;db.extraLessons=next.extraLessons});
@@ -281,8 +281,16 @@ function renderCandidates(active,lessons,day){
  $$('[data-replace]').forEach(button=>button.onclick=()=>{
   const candidate=list.find(c=>c.teacher.id===button.dataset.replace);
   const patches=selected.map((before,index)=>({id:before.id,before,after:candidate.rows[index]}));
-  if(candidate.busy)applyPatches('Назначена замена с пересечением',E.occupiedReplacementPatches(work,patches),true);
-  else previewPatches('Подтвердить замену',patches,[]);
+  if(!candidate.busy){
+   const resolved=E.resolvePatches(work,patches);
+   if(!E.newIssues(work,resolved).length){
+    applyPatches('Назначена замена',resolved);
+    return;
+   }
+  }
+  const direct=E.directReplacementPatches(work,patches);
+  const label=direct.some(p=>p.after.placementForced)?'Назначена замена с пересечением':'Назначена замена';
+  applyPatches(label,direct,true);
  });
 }
 const oldShowPrint=showPrint;
