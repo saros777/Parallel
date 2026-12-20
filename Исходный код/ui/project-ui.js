@@ -182,8 +182,40 @@ function projectImportPreview(book){
  }
  sheet.onchange=()=>{if(sheet.value!=='all')kind.value=infer(book.sheets[+sheet.value].name)||kind.value;preview()};kind.onchange=preview;$('#table-import-force').onchange=preview;preview();
 }
+const projectFileIconPaths={
+ import:'M8 1.5v8m-3-3 3 3 3-3M2.5 9v4.5h11V9',
+ export:'M8 10V2m-3 3 3-3 3 3M2.5 9v4.5h11V9',
+ template:'M3.5 1.5H9l3.5 3.5v9.5h-9zM9 1.5V5h3.5M5.5 8h5m-5 3h5m-2.5-3v3'
+};
+function projectFileIcon(action){
+ return `<svg class="project-file-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="${projectFileIconPaths[action]}"/></svg>`;
+}
 renderData=function(){
- $('#heading-actions').innerHTML='';$('#view').innerHTML=`<div class="project-data-grid"><section class="panel"><h2>Файл расписания</h2><p><strong>${h(projectInfo?.name||'Без названия.parallel')}</strong></p><p class="project-path">${h(projectInfo?.cloud?'Яндекс Диск · '+projectInfo.cloudProject:projectInfo?.path||'Файл ещё не выбран')}</p><div class="project-actions"><button id="data-project-new">Новое</button><button id="data-project-open">Открыть…</button><button id="data-project-save" class="primary">Сохранить</button><button id="data-project-saveas">Сохранить как…</button></div><p>Каждое расписание — отдельный файл <strong>.parallel</strong>. Можно хранить несколько вариантов, копировать файл на флешку и открывать его на другом компьютере. Автовосстановление не заменяет команду сохранения в выбранный файл.</p></section><section class="panel"><h2>Excel и отдельные данные</h2><div class="project-actions"><button id="data-table-import">Импорт XLSX / CSV…</button><button id="data-table-export" class="primary">Экспорт…</button><button id="data-table-template">Шаблон XLSX…</button></div><p>Учителя, классы, предметы, кабинеты, подгруппы, нагрузка и карточки расписания импортируются отдельно. Перед применением показываются изменения и ошибки. XLSX не требует установленного Excel.</p></section><section class="panel"><h2>Восстановление</h2><p>Рабочая копия автоматически записывается на этот компьютер; при закрытии программа предложит сохранить изменения в файл. Предыдущие рабочие версии хранятся в папке backups.</p><button id="project-recovery-folder">Открыть папку восстановления</button> <button id="project-json-backup">Экспорт JSON-копии</button><p>Старые JSON-файлы открываются через «Открыть». При сохранении для них создаётся файл .parallel; исходный JSON не перезаписывается.</p></section></div>`;
+ $('#heading-actions').innerHTML='';
+ $('#view').innerHTML=`<div class="project-data-grid">
+  <section class="panel">
+   <h2>Файл расписания</h2>
+   <p><strong>${h(projectInfo?.name||'Без названия.parallel')}</strong></p>
+   <p class="project-path">${h(projectInfo?.cloud?'Яндекс Диск · '+projectInfo.cloudProject:projectInfo?.path||'Файл ещё не выбран')}</p>
+   <div class="project-actions"><button id="data-project-new">Новое</button><button id="data-project-open">Открыть…</button><button id="data-project-save" class="primary">Сохранить</button><button id="data-project-saveas">Сохранить как…</button></div>
+   <p>Каждое расписание — отдельный файл <strong>.parallel</strong>. Можно хранить несколько вариантов, копировать файл на флешку и открывать его на другом компьютере. Автовосстановление не заменяет команду сохранения в выбранный файл.</p>
+  </section>
+  <section class="panel">
+   <h2>Excel и отдельные данные</h2>
+   <div class="project-actions">
+    <button id="data-table-import" title="Добавить или обновить записи из таблицы">${projectFileIcon('import')}Импорт XLSX / CSV…</button>
+    <button id="data-table-export" class="primary" title="Сохранить выбранные разделы расписания в XLSX или CSV">${projectFileIcon('export')}Экспорт…</button>
+    <button id="data-table-template" title="Скачать пустую таблицу с готовыми заголовками столбцов">${projectFileIcon('template')}Шаблон XLSX…</button>
+   </div>
+   <p>Импорт показывает новые записи, обновления и ошибки перед применением. В XLSX можно выгрузить несколько разделов на отдельных листах, в CSV — один. Шаблон содержит заголовки для заполнения.</p>
+  </section>
+  <section class="panel">
+   <h2>Восстановление</h2>
+   <p>Рабочая копия автоматически записывается на этот компьютер; при закрытии программа предложит сохранить изменения в файл. Предыдущие рабочие версии хранятся в папке backups.</p>
+   <button id="project-recovery-folder">Открыть папку восстановления</button> <button id="project-json-backup">${projectFileIcon('export')}Экспорт JSON-копии</button>
+   <p>Старые JSON-файлы открываются через «Открыть». При сохранении для них создаётся файл .parallel; исходный JSON не перезаписывается.</p>
+  </section>
+ </div>`;
  $('#data-project-new').onclick=projectNew;$('#data-project-open').onclick=()=>projectOpen();$('#data-project-save').onclick=()=>projectSave();$('#data-project-saveas').onclick=()=>projectSave(true);$('#data-table-import').onclick=projectImportTable;$('#data-table-export').onclick=()=>projectExportTable();$('#data-table-template').onclick=()=>projectExportTable(true);$('#project-recovery-folder').onclick=()=>fetch('/api/open-folder',{method:'POST'});$('#project-json-backup').onclick=()=>download('Расписание_резервная-копия.json',JSON.stringify({...db,preferences:settings}));
 };
 document.addEventListener('parallel:workspace-ready',async()=>{

@@ -4,7 +4,7 @@ let studioPeriod='base',studioAxis='classes',studioTeacherSpan='week',studioTeac
 date=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow'}).format(new Date());
 let studioBottom=90,studioSide=160,studioResizeObserver=null;
 let studioUnfixedTeachers=false,studioLastEditDate='',studioLastEditPeriod='';
-let studioTeacherSlotParts=[],studioSharedTeacherRows=new Set();
+let studioTeacherMaxParts=1,studioSharedTeacherRows=new Set();
 let studioReserve=StudioReserve.normalize();
 function studioTeacherFocus(){return studioAxis==='teachers'&&studioUnfixedTeachers}
 function studioPrintDate(){
@@ -439,16 +439,14 @@ renderSchedule=function(){
  studioEntities=type==='classes'?selected():db[type].filter(e=>visible.some(l=>l[key]===e.id));
  studioSlots=Math.max(8,...visible.map(l=>l.slot));
  const index=new Map();
- const dateColumns=new Map(studioDates.map((d,i)=>[d,i*studioSlots]));
- studioTeacherSlotParts=studioAxis==='teachers'?Array(studioDates.length*studioSlots).fill(1):[];
+ studioTeacherMaxParts=1;
  studioSharedTeacherRows=new Set();
  for(const l of rows){
   const k=[l[key],l.date,l.slot].join('|');
   if(!index.has(k))index.set(k,[]);
   const parts=index.get(k).push(l);
   if(studioAxis==='teachers'&&l.teacherId&&parts>1){
-   const column=dateColumns.get(l.date)+l.slot-1;
-   studioTeacherSlotParts[column]=Math.max(studioTeacherSlotParts[column],parts);
+   studioTeacherMaxParts=Math.max(studioTeacherMaxParts,parts);
    studioSharedTeacherRows.add(l.teacherId);
   }
  }
@@ -647,6 +645,17 @@ function studioRoomMenu(anchor,id,fullEditor=false){
  update();
  menu.querySelector('[data-room-cancel]').focus({preventScroll:true});
 }
+function studioColumnLayout(gridWidth){
+ const day=studioDates.length===1,teachers=studioAxis==='teachers',focused=studioTeacherFocus();
+ const entity=focused?156:teachers?110:44,columns=studioSlots*Math.max(1,studioDates.length);
+ const available=(gridWidth-entity)/columns;
+ const minimum=focused?(day?66:58):teachers?44:32;
+ const maximum=focused?(day?146:84):day?78:Infinity;
+ const card=Math.max(minimum,Math.min(maximum,available));
+ // Keep the lesson headers aligned while leaving space for side-by-side cards.
+ const slot=studioTeacherMaxParts>1?Math.max(card,studioTeacherMaxParts*48):card;
+ return {entity,columns,card,slot,matrixWidth:entity+columns*slot};
+}
 function studioFit(){
  const workspace=$('#studio-workspace');if(!workspace)return;
  workspace.style.setProperty('--side-width',studioSide+'px');workspace.style.setProperty('--bottom-height',studioBottom+'px');
@@ -654,15 +663,15 @@ function studioFit(){
  workspace.style.setProperty('--row-height',rowHeight+'px');workspace.style.setProperty('--footer-height',footer+'px');
  workspace.style.setProperty('--row-tracks',studioEntities.map(e=>`minmax(0,${studioRowFactor(e,rowType)}fr)`).join(' '));
  $$('.studio-matrix tbody tr').forEach((tr,i)=>tr.style.setProperty('--entity-row-height',rowHeight*studioRowFactor(studioEntities[i],rowType)+'px'));
- const entityWidth=studioAxis==='teachers'?110:44,columns=studioSlots*Math.max(1,studioDates.length),available=Math.max(1,(grid.clientWidth-entityWidth)/columns),colWidth=studioDates.length===1?Math.min(78,available):available;
- workspace.style.setProperty('--matrix-width',studioDates.length===1?(entityWidth+columns*colWidth)+'px':'100%');workspace.style.setProperty('--column-track',colWidth+'px');
- workspace.style.setProperty('--card-width',colWidth+'px');workspace.style.setProperty('--card-height',Math.max(7,Math.min(24,rowHeight))+'px');
- workspace.style.setProperty('--card-font',Math.max(6,Math.min(12,colWidth/3.2,rowHeight*.65))+'px');
+ const {entity,card,slot,matrixWidth}=studioColumnLayout(grid.clientWidth);
+ workspace.style.setProperty('--entity-width',entity+'px');workspace.style.setProperty('--matrix-width',matrixWidth+'px');workspace.style.setProperty('--column-track',slot+'px');
+ workspace.style.setProperty('--card-width',card+'px');workspace.style.setProperty('--card-height',Math.max(7,Math.min(24,rowHeight))+'px');
+ workspace.style.setProperty('--card-font',Math.max(6,Math.min(12,card/3.2,rowHeight*.65))+'px');
  const horizontal=studioAxis==='teachers';
  $$('#studio-workspace .studio-card').forEach(c=>{
   const stack=c.closest('.studio-stack'),parts=stack?.children.length||1;
   const height=stack?stack.clientHeight/(horizontal?1:parts):Math.min(24,rowHeight);
-  const width=horizontal&&stack?stack.clientWidth/parts:colWidth,len=[...c.textContent].length||1;
+  const width=stack?slot/(horizontal?parts:1):card,len=[...c.textContent].length||1;
   const size=Math.max(6,Math.min(16,height*.9,(width-2)/(len*.56)));
   if(c.style.getPropertyValue('--studio-font')!==size+'px')c.style.setProperty('--studio-font',size+'px');
  });

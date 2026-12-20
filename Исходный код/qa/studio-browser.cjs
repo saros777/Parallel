@@ -162,6 +162,9 @@ const positionTeacherLesson=slot=>p.evaluate(slot=>{
 },slot);
 await positionTeacherLesson(1);
 assert.equal(await sharedTeacherCell.locator('[data-lesson]').count(),2);
+await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+const lessonWidths=await p.locator('.studio-matrix [data-col-head]').evaluateAll(headers=>headers.map(th=>th.getBoundingClientRect().width));
+assert(Math.max(...lessonWidths)-Math.min(...lessonWidths)<.1,'a shared teacher slot must not widen one column independently');
 const pair=await sharedTeacherCell.locator('[data-lesson]').evaluateAll(cards=>cards.map(card=>{
  const {x,y,width,height}=card.getBoundingClientRect();
  const chip=card.querySelector('[data-room-chip]'),room=chip.getBoundingClientRect();

@@ -1,4 +1,4 @@
-/* Timetable fills the viewport; only auxiliary trays may scroll. */
+/* The editor fills the viewport. The grid scrolls when lesson columns need more room. */
 .studio-page{height:100dvh;overflow:hidden}
 .studio-page .app-shell,.studio-page .main-wrap{height:100%;min-height:0}
 .studio-page .app-shell{display:flex;flex-direction:column}
@@ -17,9 +17,10 @@
 .studio-toolbar .studio-toolbar-actions :is(#studio-undo,#studio-redo){min-width:36px;padding:0 6px;font-size:20px}
 .studio-page #view{flex:1;min-height:0;display:flex;flex-direction:column}.studio-meta{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:22px;font-size:10px;color:var(--muted)}.studio-meta button{font-size:10px;min-height:20px;padding:0 5px}
 #studio-workspace{display:grid;grid-template-columns:minmax(0,1fr) 6px var(--side-width,160px);grid-template-rows:minmax(0,1fr) 6px var(--bottom-height,90px);flex:1;min-height:0;overflow:hidden}
-.studio-grid{overflow:hidden;min-width:0;min-height:0;border:1px solid var(--line)}
-.studio-matrix{width:var(--matrix-width,100%);max-width:100%;height:100%;table-layout:fixed;border-collapse:collapse;font-size:10px;line-height:1}
-.studio-matrix col.entity-col{width:44px}.studio-matrix:has(th[data-row-head][title*=" "]) col.entity-col{width:90px}
+.studio-grid{overflow:auto;min-width:0;min-height:0;border:1px solid var(--line)}
+.studio-matrix{width:var(--matrix-width,100%);height:100%;table-layout:fixed;border-collapse:collapse;font-size:10px;line-height:1}
+.studio-matrix col{width:var(--column-track)}
+.studio-matrix col.entity-col{width:var(--entity-width,44px)}
 .studio-matrix th,.studio-matrix td{padding:0;border:1px solid var(--line);overflow:hidden;vertical-align:middle;position:static;min-width:0}
 .studio-matrix th{background:var(--surface);font-weight:600;text-align:center;white-space:nowrap;text-overflow:ellipsis}
 .studio-matrix thead tr{height:18px}.studio-matrix thead small{font-size:9px;font-weight:400}
@@ -95,11 +96,9 @@
 #studio-room-menu button.active:not(:disabled){outline:2px solid #245dc5;outline-offset:-2px}
 .room-free-key{color:#187044;font-weight:600}
 #studio-unfixed-teachers.active{background:#e4edff;color:#17469d;border-color:#8babdb}
-#studio-workspace .studio-grid:has(.studio-teacher-matrix){overflow:auto}
-.studio-teacher-matrix{max-width:none}
-.studio-teacher-matrix tbody th{position:sticky;left:0;z-index:1}
-.studio-teacher-focus .studio-matrix{max-width:none;height:auto}
-.studio-teacher-focus .studio-matrix col.entity-col{width:var(--entity-width,156px)}
+.studio-matrix tbody th,.studio-matrix tfoot th{position:sticky;left:0;z-index:1}
+.studio-matrix thead tr:first-child th:first-child{position:sticky;left:0;z-index:3}
+.studio-teacher-focus .studio-matrix{height:auto}
 .studio-teacher-focus .studio-matrix thead{position:sticky;top:0;z-index:2}
 .studio-teacher-focus .studio-matrix thead tr{height:24px}
 .studio-teacher-focus .studio-matrix th{font-size:12px}
