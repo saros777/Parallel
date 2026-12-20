@@ -94,4 +94,16 @@ sameTime.absences.push({id:'also-out',teacherId:'same',date:l.date});
 const absentReplacement=E.directReplacementPatches(sameTime,direct);
 assert.deepEqual(absentReplacement[0].after.absenceReturnIds,['also-out']);
 assert(!E.effectiveRows(E.patchedDB(sameTime,absentReplacement),l.date,l.date).find(row=>row.id===l.id).suspended);
+assert.deepEqual(E.replacementPeriod('2026-12-31','week'),{start:'2026-12-28',end:'2027-01-03'});
+assert.deepEqual(E.replacementPeriod('2028-02-06','month'),{start:'2028-02-01',end:'2028-02-29'});
+const journal={...recurring,meta:{academicYear:'2026-2027'},overrides:{
+ 'base@2026-09-21':{teacherId:'same',substitutedTeacherId:'absent'},
+ 'base@2026-09-28':{date:'2026-10-01',teacherId:'related',substitutionReason:'Замена вручную'},
+ 'base@2026-10-05':{teacherId:'same',substitutedTeacherId:'absent',cancelled:true},
+ 'base@2026-10-12':{teacherId:'same',substitutedTeacherId:'absent',parked:true},
+ 'base@2026-10-19':{teacherId:'absent',substitutedTeacherId:'absent'},
+ 'base@2026-10-26':{teacherId:'same'}
+}};
+assert.deepEqual(E.replacementRows(journal,'2026-10-01','2026-10-01').map(x=>[x.lesson.id,x.original]),[['base@2026-09-28','absent']]);
+assert.deepEqual(E.replacementRows(journal,null,null).map(x=>x.lesson.id).sort(),['base@2026-09-21','base@2026-09-28']);
 console.log('Profile mapping, empty lanes, shared lessons, subject-only replacements, absences and optimizer: passed');

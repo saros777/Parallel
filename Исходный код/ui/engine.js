@@ -2,9 +2,9 @@
 (function(root){
 const id=x=>String(x??'');
 const addDays=(d,n)=>{const t=new Date(d+'T12:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10)};
-function effectiveRows(db,start=null,end=null){
+function effectiveRows(db,start=null,end=null,source=null){
  const model=root.StudioModel;
- const source=model?model.expand(db,start,end):[...db.lessons,...(db.extraLessons||[])];
+ source??=model?model.expand(db,start,end):[...db.lessons,...(db.extraLessons||[])];
  const rows=source.map(l=>({...l,...db.overrides?.[l.id]})).filter(l=>
   (!start||l.date>=start)&&(!end||l.date<=end)&&(!model||model.activeWeek(l,db)));
  const discarded=new Set(db.basePreview?[]:db.discardedReserveIds||[]);
@@ -173,6 +173,33 @@ function replacementLesson(lesson,teacherId,db){
  return {...lesson,teacherId,substitutedTeacherId:original,roomMode:'auto',roomShares:[],
   cancelled:false,cancelReason:null,absenceId:null,parked:false,parkingArea:null,reserveCategory:null,suspended:false,
   substitutionReason:absenceFor({...lesson,parked:false},db)?.reason||lesson.substitutionReason||'Замена вручную'};
+}
+function replacementOriginal(lesson,source){
+ return lesson.substitutedTeacherId||(lesson.substitutionReason&&source?.teacherId)||null;
+}
+function activeReplacement(lesson,original){
+ return !!(original&&lesson.teacherId&&lesson.teacherId!==original&&!lesson.cancelled&&!lesson.parked&&!lesson.suspended);
+}
+function replacementPeriod(date,scope){
+ if(scope==='all')return {start:null,end:null};
+ if(scope==='week'){
+  const start=root.StudioModel.monday(date);
+  return {start,end:addDays(start,6)};
+ }
+ if(scope==='month'){
+  const start=date.slice(0,7)+'-01',last=new Date(start+'T12:00:00Z');
+  last.setUTCMonth(last.getUTCMonth()+1,0);
+  return {start,end:last.toISOString().slice(0,10)};
+ }
+ return {start:date,end:date};
+}
+function replacementRows(db,start,end){
+ const source=root.StudioModel.expand(db,start,end);
+ const originals=new Map(source.map(l=>[l.id,l]));
+ return effectiveRows(db,start,end,source).flatMap(lesson=>{
+  const original=replacementOriginal(lesson,originals.get(lesson.id));
+  return activeReplacement(lesson,original)?[{lesson,original}]:[];
+ });
 }
 function replacementAvailability(lesson,db,rows){
  const restrictions=root.StudioModel?.restrictions(lesson,db)||[];
@@ -399,7 +426,7 @@ function optimize(db,date,options={}){
  const patches=resolvePatches(db,[...changes.values()]);
  return {patches,unresolved,errors:newIssues(db,patches)};
 }
-const api={id,addDays,effectiveRows,effective,effectiveBetween,minutes,overlap,disjoint,sameTeachingBlock,absenceFor,absencesFor,classAbsenceFor,absenceMatches,absenceAcknowledged,absenceNotice,pairIssues,conflicts,changeIssues,candidates,teachingAssignments,replacementLesson,directReplacementPatches,directReplacementIssue,subjectFamily,slotInfo,rebuild,generateBase,validate,newIssues,transfer,optimize,patchedDB,resolvePatches,roomOnlyChange,profileKeys,profileNames,profileShort,classProfiles,profileAudience,profileRank,sortProfileRows,profileLines};
+const api={id,addDays,effectiveRows,effective,effectiveBetween,minutes,overlap,disjoint,sameTeachingBlock,absenceFor,absencesFor,classAbsenceFor,absenceMatches,absenceAcknowledged,absenceNotice,pairIssues,conflicts,changeIssues,candidates,teachingAssignments,replacementLesson,replacementOriginal,activeReplacement,replacementPeriod,replacementRows,directReplacementPatches,directReplacementIssue,subjectFamily,slotInfo,rebuild,generateBase,validate,newIssues,transfer,optimize,patchedDB,resolvePatches,roomOnlyChange,profileKeys,profileNames,profileShort,classProfiles,profileAudience,profileRank,sortProfileRows,profileLines};
 root.ScheduleEngine=api;
 if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

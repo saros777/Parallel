@@ -152,14 +152,16 @@ function renderInspector(){
  $('#inspect-cover').onclick=()=>{date=l.date;coverLesson=l.id;coverShow='all';setRoute('absences')};
  $('#inspect-cancel').onclick=()=>l.cancelled?showLesson(l.id):cancelLesson(l);
 }
-let coverBatch=new Set();
+let coverBatch=new Set(),coverLedgerScope='day';
 function coverDay(){
- const work={...db,preferences:settings},source=new Map(SM.expand(work,date,date).map(l=>[l.id,l]));
- return E.effectiveRows(work,date,date).map(lesson=>coverOccurrence(lesson,source,work));
+ return coverOccurrences({...db,preferences:settings},date,date);
+}
+function coverOccurrences(work,start,end){
+ const source=SM.expand(work,start,end),originals=new Map(source.map(l=>[l.id,l]));
+ return E.effectiveRows(work,start,end,source).map(lesson=>coverOccurrence(lesson,originals,work));
 }
 function coverOccurrence(lesson,source,work){
- const previous=source.get(lesson.id)?.teacherId;
- const original=lesson.substitutedTeacherId||(lesson.substitutionReason&&previous)||lesson.teacherId;
+ const original=E.replacementOriginal(lesson,source.get(lesson.id))||lesson.teacherId;
  const scheduled={...lesson,parked:false};
  const absence=E.absencesFor(scheduled,work).findLast(a=>!E.absenceAcknowledged(lesson,a));
  const deleted=lesson.baseHoliday||['Удаление нагрузки','Уменьшение недельной нагрузки'].includes(lesson.cancelReason);
@@ -189,12 +191,11 @@ renderAbsences=function(){
  $('#add-absence').onclick=()=>showAbsence();$('#rebuild').onclick=showRebuild;$('#month-report').onclick=showMonthReport;
  if(coverTeacher&&!lookup('teachers',coverTeacher))coverTeacher='';
  if(coverClass&&!lookup('classes',coverClass))coverClass='';
- $('#controls').innerHTML=`<div class="ribbon">${dateBar()}<select id="cover-filter" aria-label="Учитель">${options(db.teachers,coverTeacher,'Все учителя')}</select><select id="cover-class" aria-label="Класс">${options(db.classes,coverClass,'Все классы')}</select><div class="segmented"><button data-cover-show="pending" class="${coverShow==='pending'?'active':''}">Требуют решения</button><button data-cover-show="all" class="${coverShow==='all'?'active':''}">Все уроки дня</button></div><span class="spacer"></span><button id="print-cover">Печать замен</button></div>`;
+ $('#controls').innerHTML=`<div class="ribbon cover-toolbar">${dateBar()}<select id="cover-filter" aria-label="Учитель">${options(db.teachers,coverTeacher,'Все учителя')}</select><select id="cover-class" aria-label="Класс">${options(db.classes,coverClass,'Все классы')}</select><div class="segmented"><button data-cover-show="pending" class="${coverShow==='pending'?'active':''}">Требуют решения</button><button data-cover-show="all" class="${coverShow==='all'?'active':''}">Все уроки дня</button></div></div>`;
  bindDateBar();
  $('#cover-filter').onchange=e=>{coverTeacher=e.target.value;coverChoice()};
  $('#cover-class').onchange=e=>{coverClass=e.target.value;coverChoice()};
  $$('[data-cover-show]').forEach(b=>b.onclick=()=>{coverShow=b.dataset.coverShow;coverChoice()});
- $('#print-cover').onclick=printCover;
  const groups=coverCards(db.absences.filter(a=>(a.startDate||a.date)<=date&&(a.endDate||a.startDate||a.date)>=date));
  const day=coverDay();
  const lessons=day.filter(({lesson:l,original,visible,pending,classAbsent})=>visible&&
@@ -213,10 +214,11 @@ renderAbsences=function(){
    <div class="absence-card-actions">${records.map(record=>`<button data-remove-absence="${h(record.id)}" title="${h(record.reason||'')}">Снять отметку${records.length>1?' · '+h(record.reason):''}</button>`).join('')}<button class="danger" data-cancel-absent-day="${index}">Отменить без замены за день</button></div></article>`;
  }).join('');
  $('#view').innerHTML=`<div class="cover-summary"><strong>${groups.length}</strong> отсутствуют <strong>${pending}</strong> уроков требуют замены</div><div class="cover-workspace"><section class="cover-pane"><header><h2>Отсутствуют</h2><span>${groups.length}</span></header><div class="pane-content">${cards||'<div class="empty-pane">На эту дату отсутствий нет.</div>'}</div></section><section class="cover-pane"><header><h2>Уроки дня</h2><span>${lessons.length}</span></header><div class="pane-content">${lessons.map(({lesson:l,original,classAbsent,pending})=>{
-  const status=classAbsent?'Класс отсутствует':l.cancelled?'Отменён':l.suspended||l.parked?'Снят':pending?'Нужна замена':l.substitutionReason?'Замена назначена':'По плану';
+  const status=classAbsent?'Класс отсутствует':l.cancelled?'Отменён':l.suspended||l.parked?'Снят':pending?'Нужна замена':E.activeReplacement(l,original)?'Замена назначена':'По плану';
   const teacher=l.teacherId!==original?short(teacherName(original))+' → '+short(teacherName(l.teacherId)):short(teacherName(l.teacherId));
   return `<button class="cover-lesson ${l.id===coverLesson?'selected':''}" data-cover-lesson="${h(l.id)}" aria-pressed="${l.id===coverLesson}"><span class="slot-badge">${l.slot}</span><span><strong>${h(coverLessonLabel(l))}</strong><small>${h(teacher)}</small></span><span class="tag">${status}</span></button>`;
- }).join('')||'<div class="empty-pane">Уроков для выбранных условий нет.</div>'}</div></section><section class="cover-pane candidates-pane"><header><h2>Кто может заменить</h2></header><div class="pane-content" id="cover-candidates"></div></section></div>`;
+ }).join('')||'<div class="empty-pane">Уроков для выбранных условий нет.</div>'}</div></section><section class="cover-pane candidates-pane"><header><h2>Кто может заменить</h2></header><div class="pane-content" id="cover-candidates"></div></section><section class="cover-pane cover-ledger" id="cover-ledger" aria-labelledby="cover-ledger-heading"></section></div>`;
+ renderCoverLedger(day);
  $$('[data-cover-lesson]').forEach(b=>b.onclick=()=>{
   coverLesson=b.dataset.coverLesson;
   coverBatch=new Set(lessons.find(x=>x.lesson.id===coverLesson)?.replaceable?[coverLesson]:[]);
@@ -444,15 +446,13 @@ function previewPatches(title,patches,unresolved){
  dialog(title,`<div class="plan-totals"><span><strong>${patches.filter(p=>p.before.teacherId!==p.after.teacherId).length}</strong> замен</span><span><strong>${patches.filter(p=>!p.before.cancelled&&p.after.cancelled).length}</strong> отмен</span><span><strong>${patches.filter(p=>p.before.slot!==p.after.slot||p.before.date!==p.after.date).length}</strong> переносов</span><span><strong>${unresolved.length}</strong> не решено</span></div>${patches.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Класс · предмет</th><th>Было</th><th>Будет</th></tr></thead><tbody>${patches.map(p=>`<tr><td>${h(lookup('classes',p.before.classId)?.name)} · ${h(subjectName(p.before))}<small>${h(p.before.groupName||'')}</small></td><td>${fmt(p.before.date)} · ${p.before.slot}<br>${h(short(teacherName(p.before.teacherId)))}</td><td>${p.after.cancelled?'<strong>Отмена без замены</strong>':`${fmt(p.after.date)} · ${p.after.slot}<br>${h(short(teacherName(p.after.teacherId)))}`}</td></tr>`).join('')}</tbody></table></div>`:'<p>Изменений не предложено.</p>'}${unresolved.length?`<h3>Требуют ручного решения</h3><ul>${unresolved.map(l=>`<li>${h(lookup('classes',l.classId)?.name)} · ${l.slot} · ${h(subjectName(l))}: ${h(l.reason)}</li>`).join('')}</ul>`:''}${issues.length?`<p class="error">Применение заблокировано: ${h([...new Set(issues.map(x=>x.kind))].join('; '))}</p>`:'<p class="hint">Новых пересечений учителей, кабинетов или подгрупп не обнаружено. Ранее существовавшие замечания не исправляются автоматически.</p>'}`,[{text:'Не применять',action:()=>$('#dialog').close()},...(patches.length&&!issues.length?[{text:'Применить '+patches.length+' изменений',class:'primary',action:()=>{$('#dialog').close();applyPatches(title,patches)}}]:[])]);
 }
 function monthRows(m){
- if(!/^\d{4}-\d{2}$/.test(m))return [];
- const start=m+'-01',end=SM.add(start,31);
+ if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(m))return [];
+ const {start,end}=E.replacementPeriod(m+'-01','month');
  const work={...db,preferences:settings};
- const source=new Map(SM.expand(work,start,end).map(l=>[l.id,l]));
- const rows=E.effectiveRows(work,start,end).filter(l=>l.date.startsWith(m))
-  .map(l=>coverOccurrence(l,source,work)).filter(x=>x.visible);
+ const rows=coverOccurrences(work,start,end).filter(x=>x.visible);
+ const liveReplacement=({lesson,original})=>E.activeReplacement(lesson,original);
  return db.teachers.map(t=>{
   const original=rows.filter(x=>x.original===t.id);
-  const liveReplacement=({lesson,original})=>!lesson.cancelled&&!lesson.parked&&!lesson.suspended&&!!lesson.teacherId&&lesson.teacherId!==original;
   const absenceLessons=original.filter(({lesson})=>E.absencesFor({...lesson,teacherId:t.id,parked:false},work).some(a=>a.teacherId===t.id)).length;
   return {teacher:t.name,absenceLessons,cancelled:original.filter(x=>x.lesson.cancelled).length,
    received:rows.filter(x=>x.lesson.teacherId===t.id&&liveReplacement(x)).length,covered:original.filter(liveReplacement).length,
@@ -465,10 +465,45 @@ function showMonthReport(){
  dialog('Учет отсутствий и замен',`<label class="field">Месяц<input type="month" id="report-month" value="${month}"></label><div id="monthly-table" class="table-wrap">${reportTable(monthRows(month))}</div><p class="hint">Количество записей уроков, не расчет оплаты и не кадровый табель. Объединенные группы могут давать несколько записей на один час. Отгулы и причины находятся в журнале.</p>`,[{text:'Скачать CSV',action:()=>csv('Замены_'+month+'.csv',monthRows(month))},{text:'Печатать',action:()=>{$('#print-root').innerHTML=`<section class="print-page"><h1>Учет замен · ${h(month)}</h1>${reportTable(monthRows(month))}</section>`;$('#dialog').close();window.print()}}]);
  $('#report-month').onchange=e=>{month=e.target.value;$('#monthly-table').innerHTML=reportTable(monthRows(month))};
 }
-function printCover(){
- const original=new Map(SM.expand(db,date,date).map(l=>[l.id,l]));
- const rows=E.sortProfileRows(E.effectiveRows(db,date,date).filter(l=>db.overrides[l.id]),db);
- $('#print-root').innerHTML=`<section class="print-page"><h1>Изменения расписания · ${fmt(date)}</h1><table><thead><tr><th>Класс</th><th>Урок</th><th>Предмет</th><th>Было</th><th>Стало</th></tr></thead><tbody>${rows.map(l=>`<tr><td>${h(lookup('classes',l.classId)?.name)}</td><td>${l.slot}</td><td>${h(subjectName(l))}</td><td>${h(short(teacherName(l.substitutedTeacherId||original.get(l.id)?.teacherId)))}</td><td>${l.cancelled?'Отмена без замены':h(short(teacherName(l.teacherId)))}</td></tr>`).join('')}</tbody></table></section>`;window.print();
+const coverLedgerScopes={day:'День',week:'Неделя',month:'Месяц',all:'Всего'};
+const ledgerDate=new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'UTC'});
+function ledgerDateLabel(value){return ledgerDate.format(new Date(value+'T12:00:00Z'))}
+function coverLedgerTable(rows,printing=false){
+ function person(id){
+  const name=teacherName(id);
+  return printing?h(name):`<span title="${h(name)}">${h(short(name))}</span>`;
+ }
+ return `<table class="cover-ledger-table"><thead><tr><th scope="col">Дата / урок</th><th scope="col">Класс и предмет</th><th scope="col">Заменил</th><th scope="col">Вместо кого</th></tr></thead><tbody>
+  ${rows.map(({lesson,original})=>`<tr data-ledger-lesson="${h(lesson.id)}"><td><time datetime="${h(lesson.date)}">${ledgerDateLabel(lesson.date)}</time><small>${lesson.slot}-й урок</small></td>
+   <td><strong>${h(lookup('classes',lesson.classId)?.name||'—')}</strong> · ${h(lookup('subjects',lesson.subjectId)?.name||subjectName(lesson))}
+   ${lesson.groupName?`<small>${h(lesson.groupName)}</small>`:''}</td>
+   <td>${person(lesson.teacherId)}</td><td>${person(original)}</td></tr>`).join('')}
+ </tbody></table>`;
+}
+function renderCoverLedger(day){
+ const {start,end}=E.replacementPeriod(date,coverLedgerScope),work={...db,preferences:settings};
+ const rows=coverLedgerScope==='day'?day.filter(({lesson,original})=>E.activeReplacement(lesson,original)):E.replacementRows(work,start,end);
+ const classes=new Map(db.classes.map(c=>[c.id,c.name]));
+ rows.sort((a,b)=>b.lesson.date.localeCompare(a.lesson.date)||a.lesson.slot-b.lesson.slot||
+  (classes.get(a.lesson.classId)||'').localeCompare(classes.get(b.lesson.classId)||'','ru',{numeric:true}));
+ const period=start===null?'Все даты':start===end?ledgerDateLabel(start):ledgerDateLabel(start)+' — '+ledgerDateLabel(end);
+ $('#cover-ledger').innerHTML=`<header><h2 id="cover-ledger-heading">Учёт замен</h2><button id="print-cover" ${rows.length?'':'disabled'}>Печать замен</button></header>
+  <div class="cover-ledger-toolbar">
+   <div class="segmented" role="group" aria-label="Период учёта замен">${Object.entries(coverLedgerScopes).map(([scope,label])=>
+    `<button data-ledger-scope="${scope}" aria-pressed="${scope===coverLedgerScope}" class="${scope===coverLedgerScope?'active':''}">${label}</button>`).join('')}</div>
+   <p class="cover-ledger-period" aria-live="polite"><span>${period}</span><span>Назначено: <strong>${rows.length}</strong></span></p>
+  </div>
+  <div class="pane-content">${rows.length?coverLedgerTable(rows):'<p class="empty-pane">За этот период замен нет.</p>'}</div>`;
+ $$('[data-ledger-scope]').forEach(button=>button.onclick=()=>{
+  coverLedgerScope=button.dataset.ledgerScope;
+  renderCoverLedger(day);
+  $('[data-ledger-scope="'+coverLedgerScope+'"]').focus();
+ });
+ $('#print-cover').onclick=()=>printCover(rows,period);
+}
+function printCover(rows,period){
+ $('#print-root').innerHTML=`<section class="print-page print-cover-ledger"><h1>Учёт замен</h1><p>${h(db.meta.school)} · ${h(period)} · Назначено: ${rows.length}</p>${coverLedgerTable(rows,true)}</section>`;
+ window.print();
 }
 renderData=function(){
  $('#view').innerHTML=`<div class="panel"><h2>Рабочая база открывается автоматически</h2><p>${db.classes.length} классов · ${db.teachers.length} учителя · ${db.lessons.length.toLocaleString('ru-RU')} исходных записей уроков.</p><p>Изменения сохраняются в SQLite на сервере приватного предпросмотра. Статус справа вверху подтверждает результат. После перезагрузки в том же браузере база и история восстанавливаются.</p><p>При потере связи не закрывайте вкладку: повторите сохранение или скачайте резервную копию. Рабочая область привязана к браузеру; для переноса на другое устройство используйте экспорт и импорт. Это не общий многопользовательский сервер.</p><button id="data-save" class="primary">Скачать резервную копию</button> <button id="data-open">Импортировать другую базу</button></div><div class="panel"><h2>Ежедневная работа</h2><ol class="help-list"><li>В «Расписании» строки обозначают классы, столбцы сгруппированы с понедельника по пятницу. Нажмите на день для подробного вида.</li><li>Добавьте отсутствие: учитель, даты, номера уроков, причина.</li><li>На экране «Замены» выберите урок и свободного преподавателя справа. Отмените урок, если замены не будет.</li><li>«Пересчитать день» предложит замены и переносы. Проверьте список до применения.</li><li>Отменяйте ошибочные операции в истории. Печатайте расписание и лист замен.</li></ol></div><div class="panel"><h2>Границы реализации</h2><p>Самостоятельный интерфейс по логике диспетчера aSc, не продукт aSc и не точная копия всех его возможностей. Пересчет работает в пределах выбранного дня. Годовой генератор по нагрузке, нормативы, кадровый учет и обратная синхронизация с ВШ не реализованы.</p><p>В рабочей базе нет ФИО учеников, СНИЛС, паспортов или адресов. База содержит учителей и расписание. Не публикуйте приложение вместе с рабочими данными без отдельного решения о доступе.</p><p>Сервер предпросмотра не заменяет постоянный школьный сервер. Для долговременной эксплуатации нужны собственное размещение и резервное копирование.</p></div>`;
