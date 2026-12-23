@@ -37,6 +37,20 @@ db.overrides.l2={locked:true};assert.equal(E.rebuild(db,'2026-09-21',['c1']).len
   assert.equal(E.optimize(d,'2026-09-20',{compact:false,pullForward:true}).patches.length,0);
  }finally{model.expand=expand}
 }
+{
+ const removed={...db,calendar:[],overrides:{},absences:[{teacherId:'t1',startDate:base.date,endDate:base.date}],
+  teacherSubjects:[],preferences:{studioSuspensions:true},discardedReserveIds:['deleted'],
+  lessons:[
+   {...base,id:'automatic'},
+   {...base,id:'manual',slot:2,parked:true,parkingArea:'side'},
+   {...base,id:'deleted',slot:3},
+   {...base,id:'already-cancelled',slot:4,cancelled:true}
+  ]};
+ const result=E.optimize(removed,base.date,{cancelUnresolved:true});
+ assert.deepEqual(result.patches.map(p=>p.id),['automatic']);
+ assert.equal(result.patches[0].before.suspended,true);
+ assert.equal(result.patches[0].after.cancelled,true);
+}
 let actual=JSON.parse(fs.readFileSync('seed.json','utf8'));
 assert.equal(E.validate(actual),true);
 assert.equal(actual.students,undefined);assert.equal(actual.documents,undefined);
