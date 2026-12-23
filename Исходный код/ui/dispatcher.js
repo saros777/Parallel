@@ -434,15 +434,76 @@ function showAbsence(){
  updateSelection();
 }
 showRebuild=function(){
- dialog('Пересчет дня · '+fmt(date),`<p>Рассчитать замены отсутствующих учителей и заполнить освободившиеся окна для ${selected().length} выбранных классов.</p><div class="optimizer-options"><label class="checkbox-line"><input id="opt-related" type="checkbox" checked>Учитывать преподавателей смежных предметов</label><label class="checkbox-line"><input id="opt-cancel" type="checkbox">Отменять без замены, если подходящего учителя нет</label><label class="checkbox-line"><input id="opt-compact" type="checkbox" checked>Уплотнить день: перенести поздние уроки в окна</label><label class="checkbox-line"><input id="opt-pull" type="checkbox">При необходимости брать последний урок следующих дней этой недели</label></div><p class="hint">Сначала преподаватели этого предмета, затем смежного. Занятые и отсутствующие исключаются. Подгруппы и спарки переносятся блоком, закрепленные уроки сохраняются. Урок со следующего дня переносится только с края расписания, поэтому нового окна в будущем дне не возникает. Перед применением показывается весь список изменений.</p>`,[{text:'Рассчитать предложения',class:'primary',action:()=>{
-  const result=E.optimize(db,date,{classIds:selected().map(c=>c.id),allowRelated:$('#opt-related').checked,cancelUnresolved:$('#opt-cancel').checked,compact:$('#opt-compact').checked,pullForward:$('#opt-pull').checked});
-  previewPatches('Результат пересчета · '+fmt(date),result.patches,result.unresolved);
- }}]);
+ const modal=$('#dialog'),day=date,classIds=selected().map(c=>c.id);
+ dialog('Пересчёт дня · '+fmt(day),`
+  <p>Рассчитать замены отсутствующих учителей и заполнить окна для ${classIds.length} выбранных классов.</p>
+  <div class="optimizer-options">
+   <label class="checkbox-line"><input id="opt-related" type="checkbox" checked>Учитывать преподавателей смежных предметов</label>
+   <label class="checkbox-line"><input id="opt-cancel" type="checkbox">Отменять без замены, если подходящего учителя нет</label>
+   <label class="checkbox-line"><input id="opt-compact" type="checkbox" checked>Уплотнить день: перенести поздние уроки в окна</label>
+   <label class="checkbox-line"><input id="opt-pull" type="checkbox">При необходимости брать последний урок следующих дней этой недели</label>
+  </div>
+  <p class="hint">Сначала проверяются свободные преподаватели этого предмета, затем смежного. Закреплённые уроки сохраняются. Перед применением можно просмотреть весь список изменений.</p>
+  <p id="optimizer-status" role="status" hidden></p>`,[
+  {text:'Рассчитать предложения',class:'primary',action:start},
+  {text:'Отменить расчёт',action:()=>modal.close()}
+ ]);
+ const run=$('#dialog-action-0'),cancel=$('#dialog-action-1'),status=$('#optimizer-status'),inputs=$$('.optimizer-options input');
+ cancel.hidden=true;
+ async function start(){
+  const options={classIds,allowRelated:$('#opt-related').checked,cancelUnresolved:$('#opt-cancel').checked,
+   compact:$('#opt-compact').checked,pullForward:$('#opt-pull').checked};
+  const project=db,revision=stateMark(),{history,...schedule}=db;
+  const request=new AbortController();
+  let worker,workerURL;
+  function stop(){
+   modal.removeEventListener('close',stop);
+   request.abort();
+   worker?.terminate();
+   if(workerURL)URL.revokeObjectURL(workerURL);
+  }
+  function fail(detail){
+   stop();
+   if(!modal.open||!status.isConnected)return;
+   run.disabled=false;run.textContent='Рассчитать предложения';cancel.hidden=true;
+   inputs.forEach(input=>input.disabled=false);
+   status.className='error';status.textContent='Не удалось рассчитать предложения. '+detail;
+  }
+  run.disabled=true;run.textContent='Рассчитываю…';cancel.hidden=false;
+  inputs.forEach(input=>input.disabled=true);
+  status.hidden=false;status.className='hint';status.textContent='Подбираю замены и проверяю переносы. Расчёт можно отменить.';
+  cancel.focus();
+  modal.addEventListener('close',stop,{once:true});
+  try{
+   // WebView2 serves Wails assets to the window. Bundle them before starting the worker.
+   const names=['studio-model.js','room-engine.js','engine.js','day-optimizer-worker.js'];
+   const scripts=await Promise.all(names.map(async name=>{
+    const response=await fetch(name,{signal:request.signal});
+    if(!response.ok)throw Error('Не удалось загрузить вычислитель.');
+    return response.text();
+   }));
+   if(request.signal.aborted||!modal.open||!status.isConnected)return;
+   workerURL=URL.createObjectURL(new Blob(scripts.flatMap(script=>[script,'\n;']),{type:'text/javascript'}));
+   worker=new Worker(workerURL);
+   worker.onerror=event=>{event.preventDefault();fail('Не удалось запустить вычислитель. Повторите попытку.')};
+   worker.onmessageerror=()=>fail('Вычислитель вернул нечитаемый результат. Повторите попытку.');
+   worker.onmessage=({data:{result,error}})=>{
+    if(!modal.open||!status.isConnected){stop();return}
+    if(error){fail(error);return}
+    if(db!==project||stateMark()!==revision){fail('Расписание изменилось во время расчёта. Повторите попытку.');return}
+    stop();
+    previewPatches('Результат пересчёта · '+fmt(day),result.patches,result.unresolved,result.errors);
+   };
+   worker.postMessage({schedule:{...schedule,preferences:settings},date:day,options});
+  }catch(error){if(!request.signal.aborted)fail(error.message||String(error))}
+ }
 };
-function previewPatches(title,patches,unresolved){
- const work={...db,preferences:settings};
- patches=E.resolvePatches(work,patches);
- const issues=E.newIssues(work,patches);
+function previewPatches(title,patches,unresolved,issues=null){
+ if(issues===null){
+  const work={...db,preferences:settings};
+  patches=E.resolvePatches(work,patches);
+  issues=E.newIssues(work,patches);
+ }
  dialog(title,`<div class="plan-totals"><span><strong>${patches.filter(p=>p.before.teacherId!==p.after.teacherId).length}</strong> замен</span><span><strong>${patches.filter(p=>!p.before.cancelled&&p.after.cancelled).length}</strong> отмен</span><span><strong>${patches.filter(p=>p.before.slot!==p.after.slot||p.before.date!==p.after.date).length}</strong> переносов</span><span><strong>${unresolved.length}</strong> не решено</span></div>${patches.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Класс · предмет</th><th>Было</th><th>Будет</th></tr></thead><tbody>${patches.map(p=>`<tr><td>${h(lookup('classes',p.before.classId)?.name)} · ${h(subjectName(p.before))}<small>${h(p.before.groupName||'')}</small></td><td>${fmt(p.before.date)} · ${p.before.slot}<br>${h(short(teacherName(p.before.teacherId)))}</td><td>${p.after.cancelled?'<strong>Отмена без замены</strong>':`${fmt(p.after.date)} · ${p.after.slot}<br>${h(short(teacherName(p.after.teacherId)))}`}</td></tr>`).join('')}</tbody></table></div>`:'<p>Изменений не предложено.</p>'}${unresolved.length?`<h3>Требуют ручного решения</h3><ul>${unresolved.map(l=>`<li>${h(lookup('classes',l.classId)?.name)} · ${l.slot} · ${h(subjectName(l))}: ${h(l.reason)}</li>`).join('')}</ul>`:''}${issues.length?`<p class="error">Применение заблокировано: ${h([...new Set(issues.map(x=>x.kind))].join('; '))}</p>`:'<p class="hint">Новых пересечений учителей, кабинетов или подгрупп не обнаружено. Ранее существовавшие замечания не исправляются автоматически.</p>'}`,[{text:'Не применять',action:()=>$('#dialog').close()},...(patches.length&&!issues.length?[{text:'Применить '+patches.length+' изменений',class:'primary',action:()=>{$('#dialog').close();applyPatches(title,patches)}}]:[])]);
 }
 function monthRows(m){

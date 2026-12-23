@@ -274,8 +274,8 @@ function directReplacementIssue(issue,patches,db){
   (root.StudioModel?.restrictions(after,db)||[]).includes(issue.kind)
  ));
 }
-function slotInfo(db,classId,date,slot){
- const same=effective(db).find(x=>x.classId===classId&&x.date===date&&x.slot===slot)||db.lessons.find(x=>x.classId===classId&&x.slot===slot);
+function slotInfo(db,classId,date,slot,dayRows=effectiveRows(db,date,date)){
+ const same=dayRows.find(x=>x.classId===classId&&x.date===date&&x.slot===slot)||db.lessons.find(x=>x.classId===classId&&x.slot===slot);
  return {time:same?.time||'',callId:same?.callId||null};
 }
 function rebuild(db,date,classIds){
@@ -341,10 +341,11 @@ function validate(db){
  for(const l of db.lessons)if(!/^\d{4}-\d{2}-\d{2}$/.test(l.date)||!Number.isInteger(l.slot)||l.slot<1||l.slot>20||!cls.has(l.classId)||!subs.has(l.subjectId))throw Error('Некорректная запись урока '+l.id);
  return true;
 }
-function newIssues(db,patches){
+function newIssues(db,patches,rowsOn=date=>effectiveBetween(db,date,date)){
+ if(!patches.length)return [];
  const dates=new Set(patches.flatMap(p=>[p.before.date,p.after.date]));
  const next=patchedDB(db,patches);
- const original=[...dates].flatMap(date=>effectiveBetween(db,date,date));
+ const original=[...dates].flatMap(rowsOn);
  const after=[...dates].flatMap(date=>effectiveBetween(next,date,date));
  const key=i=>i.kind+'|'+i.lessonIds.slice().sort().join('|');
  const existing=new Set(conflicts(db,original).map(key));
@@ -369,17 +370,28 @@ function transfer(db,lessonId,targetDate,targetSlot){
 function optimize(db,date,options={}){
  const work={...db,overrides:structuredClone(db.overrides||{})},changes=new Map(),unresolved=[];
  const ids=options.classIds||db.classes.map(c=>c.id);
+ const dayCache=new Map();
+ function rowsOn(day){
+  if(!dayCache.has(day))dayCache.set(day,effectiveBetween(work,day,day));
+  return dayCache.get(day);
+ }
+ const classRows=(day,classId)=>rowsOn(day).filter(l=>l.classId===classId&&!l.cancelled&&!l.parked);
+ const safe=patch=>!newIssues(work,patch,rowsOn).length;
  function put(before,after,reason){
   const prev=changes.get(before.id);changes.set(before.id,{id:before.id,before:prev?.before||before,after,reason:prev?prev.reason+'; '+reason:reason});
   work.overrides[before.id]={...work.overrides[before.id],...after};
+  dayCache.delete(before.date);
+  dayCache.delete(after.date);
  }
- const affected=effectiveRows(work,date,date).filter(l=>ids.includes(l.classId)&&!l.cancelled&&!l.parked&&
+ const original=effectiveRows(work,date,date);
+ const affected=original.filter(l=>ids.includes(l.classId)&&!l.cancelled&&!l.parked&&
   !classAbsenceFor(l,work)&&absencesFor(l,work).some(a=>!absenceAcknowledged(l,a)));
  const eligible=c=>!c.busy&&(c.subject||options.allowRelated!==false);
- affected.sort((a,b)=>candidates(a,work).filter(eligible).length-candidates(b,work).filter(eligible).length);
+ const counts=new Map(affected.map(l=>[l.id,candidates(l,work,original).filter(eligible).length]));
+ affected.sort((a,b)=>counts.get(a.id)-counts.get(b.id));
  for(const l of affected){
   if(l.locked){unresolved.push({...l,reason:'Закрепленный урок: требуется ручное решение'});continue}
-  const candidate=candidates(l,work).filter(eligible).find(c=>!newIssues(work,[{id:l.id,before:l,after:replacementLesson(l,c.teacher.id,work)}]).length);
+  const candidate=candidates(l,work,rowsOn(date)).filter(eligible).find(c=>safe([{id:l.id,before:l,after:replacementLesson(l,c.teacher.id,work)}]));
   if(candidate)put(l,resolvePatches(work,[{id:l.id,before:l,after:replacementLesson(l,candidate.teacher.id,work)}])[0].after,'Замена учителя');
   else if(options.cancelUnresolved)put(l,{...l,cancelled:true,cancelReason:'Нет доступной замены: '+(absenceFor(l,work)?.reason||'отсутствие')},'Отмена без замены');
   else unresolved.push({...l,reason:'Нет подходящего свободного преподавателя'});
@@ -389,17 +401,18 @@ function optimize(db,date,options={}){
   for(let pass=0;pass<3;pass++){
    let moved=false;
    for(const cid of ids){
-    const rows=effective(work).filter(x=>x.date===date&&x.classId===cid&&!x.cancelled&&!x.parked);
+    const rows=classRows(date,cid);
     const max=Math.max(0,...rows.map(x=>x.slot));
     for(let target=1;target<max;target++){
-     const now=effective(work).filter(x=>x.date===date&&x.classId===cid&&!x.cancelled&&!x.parked);
+     const now=classRows(date,cid);
      if(now.some(x=>x.slot===target))continue;
      const sources=[...new Set(now.filter(x=>x.slot>target).map(x=>x.slot))].sort((a,b)=>a-b);
      for(const slot of sources){
       const block=now.filter(x=>x.slot===slot);
       if(block.some(x=>x.locked||absenceFor(x,work)))continue;
-      const patch=block.map(x=>({id:x.id,before:x,after:{...x,slot:target,...slotInfo(work,cid,date,target)}}));
-      if(newIssues(work,patch).length)continue;
+      const bell=slotInfo(work,cid,date,target,rowsOn(date));
+      const patch=block.map(x=>({id:x.id,before:x,after:{...x,slot:target,...bell}}));
+      if(!safe(patch))continue;
       patch.forEach(p=>put(p.before,p.after,'Перенос '+slot+' → '+target));moved=true;break;
      }
     }
@@ -408,16 +421,19 @@ function optimize(db,date,options={}){
   }
  }
  if(options.pullForward){
-  const weekEnd=addDays(date,4-new Date(date+'T12:00:00Z').getUTCDay()+1);
+  const weekday=(new Date(date+'T12:00:00Z').getUTCDay()+6)%7;
+  const weekEnd=addDays(date,4-weekday);
   for(const cid of ids){
-   let today=effective(work).filter(x=>x.date===date&&x.classId===cid&&!x.cancelled&&!x.parked),max=Math.max(0,...today.map(x=>x.slot));
+   const max=Math.max(0,...classRows(date,cid).map(x=>x.slot));
    for(let target=1;target<max;target++){
-    today=effective(work).filter(x=>x.date===date&&x.classId===cid&&!x.cancelled&&!x.parked);if(today.some(x=>x.slot===target))continue;
-    const future=effective(work).filter(x=>x.classId===cid&&x.date>date&&x.date<=weekEnd&&!x.cancelled&&!x.parked&&!x.locked&&!absenceFor(x,work));
-    const candidates=future.filter(x=>x.slot===Math.max(...future.filter(y=>y.date===x.date).map(y=>y.slot))).sort((a,b)=>a.date.localeCompare(b.date)||b.slot-a.slot);
-    for(const source of candidates){
-     const block=future.filter(x=>x.date===source.date&&x.slot===source.slot),patch=block.map(x=>({id:x.id,before:x,after:{...x,date,slot:target,...slotInfo(work,cid,date,target)}}));
-     if(block.some(x=>x.locked||absenceFor(x,work))||newIssues(work,patch).length)continue;
+    if(classRows(date,cid).some(x=>x.slot===target))continue;
+    const bell=slotInfo(work,cid,date,target,rowsOn(date));
+    for(let sourceDay=addDays(date,1);sourceDay<=weekEnd;sourceDay=addDays(sourceDay,1)){
+     const rows=classRows(sourceDay,cid),last=Math.max(0,...rows.map(x=>x.slot));
+     const block=rows.filter(x=>x.slot===last);
+     if(!block.length||block.some(x=>x.locked||absenceFor(x,work)))continue;
+     const patch=block.map(x=>({id:x.id,before:x,after:{...x,date,slot:target,...bell}}));
+     if(!safe(patch))continue;
      patch.forEach(p=>put(p.before,p.after,'Перенос с '+p.before.date+' в свободное окно'));break;
     }
    }

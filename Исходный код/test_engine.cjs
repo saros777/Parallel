@@ -22,7 +22,20 @@ db.overrides.l2={locked:true};assert.equal(E.rebuild(db,'2026-09-21',['c1']).len
  const generated=E.generateBase(d,template,{maxSlot:4,strategy:'balanced'});assert.equal(generated.patches.length,3);assert.equal(generated.unresolved.length,0);assert(generated.patches.every(p=>!p.after.parked));assert.equal(E.conflicts({...d,lessons:generated.patches.map(p=>p.after)}).length,0);
  const tight={...d,classes:[...d.classes,{id:'c2',name:'5б'}],teachers:[{...d.teachers[0],workDays:[1],allowedSlots:[1]}]},blocked=[{...template[0],id:'x1',parked:true},{...template[0],id:'x2',classId:'c2',parked:true}];assert.equal(E.generateBase(tight,blocked,{maxSlot:1,strategy:'balanced'}).unresolved.length,1);const emergency=E.generateBase(tight,blocked,{maxSlot:1,strategy:'emergency'});assert.equal(emergency.patches.length,2);assert(E.conflicts({...tight,lessons:emergency.patches.map(p=>p.after)}).some(x=>x.kind==='Учитель занят одновременно'));
  d.lessons=[{...template[0],id:'locked',date:'2026-09-21',slot:3,parked:false,locked:true},{...template[1],id:'future',date:'2026-09-22',slot:4,parked:false}];
- const pulled=E.optimize(d,'2026-09-21',{compact:false,pullForward:true});assert(pulled.patches.some(p=>p.id==='future'&&p.after.date==='2026-09-21'&&p.after.slot<3));
+ const model=globalThis.StudioModel,expand=model.expand;
+ model.expand=(state,from,to)=>{
+  assert(from&&to,'day optimization must not expand the entire school year');
+  return expand(state,from,to);
+ };
+ try{
+  const pulled=E.optimize(d,'2026-09-21',{compact:false,pullForward:true});
+  assert(pulled.patches.some(p=>p.id==='future'&&p.after.date==='2026-09-21'&&p.after.slot<3));
+  d.lessons.push({...d.lessons[1],id:'later-locked',slot:5,locked:true});
+  assert.equal(E.optimize(d,'2026-09-21',{compact:false,pullForward:true}).patches.length,0);
+  d.lessons[0].date='2026-09-20';
+  d.lessons.pop();
+  assert.equal(E.optimize(d,'2026-09-20',{compact:false,pullForward:true}).patches.length,0);
+ }finally{model.expand=expand}
 }
 let actual=JSON.parse(fs.readFileSync('seed.json','utf8'));
 assert.equal(E.validate(actual),true);

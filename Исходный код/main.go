@@ -28,7 +28,7 @@ import (
 //go:embed ui/* ui/fonts/* seed.json browser-extension/manifest.json browser-extension/*.js browser-extension/README.md
 var bundled embed.FS
 
-const version = "5.4.46"
+const version = "5.4.47"
 const appID = "parallel-school-desktop"
 const scheduleBaselineRevision = 1
 
@@ -339,7 +339,7 @@ func (a *App) routes() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", documentCSP)
 		if r.Host != strings.TrimPrefix(a.origin, "http://") {
 			http.Error(w, "Host rejected", 403)
 			return
