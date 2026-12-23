@@ -51,6 +51,47 @@ db.overrides.l2={locked:true};assert.equal(E.rebuild(db,'2026-09-21',['c1']).len
  assert.equal(result.patches[0].before.suspended,true);
  assert.equal(result.patches[0].after.cancelled,true);
 }
+{
+ const day=base.date,next=E.addDays(day,1),row=(id,slot,teacherId,options={})=>({...base,id,slot,teacherId,roomId:null,...options});
+ const teacher=(id,options={})=>({id,name:id,...options});
+ const absent=id=>({id:'absence-'+id,teacherId:id,startDate:day,endDate:day});
+ const d={...db,calendar:[],preferences:{studioSuspensions:true},overrides:{},
+  teachers:[teacher('absent'),teacher('day',{workDays:[2]}),teacher('slot',{allowedSlots:[2]}),
+   teacher('limited',{maxDailyLessons:1}),teacher('free')],
+  teacherSubjects:['day','slot','limited','free'].map(teacherId=>({teacherId,subjectId:base.subjectId})),
+  lessons:[row('replace',1,'absent'),row('limited-load',2,'limited')],absences:[absent('absent')]};
+ assert.equal(E.optimize(d,day,{compact:false}).patches[0].after.teacherId,'free');
+ d.lessons.push(row('same-class-and-period',1,'day'));
+ let plan=E.optimize(d,day,{compact:false});
+ assert.equal(plan.patches.length,0);
+ assert.deepEqual(plan.unresolved.map(x=>x.id),['replace']);
+ d.lessons=[row('first',1,'day',{locked:true}),row('third',3,'day',{locked:true}),
+  row('future',4,'free',{date:next})];
+ d.absences=[absent('free')];
+ plan=E.optimize(d,day,{compact:false,pullForward:true});
+ assert.equal(plan.patches.length,0);
+ assert.deepEqual(plan.gaps,[{classId:base.classId,slots:[2]}]);
+ d.absences=[];
+ plan=E.optimize(d,day,{compact:false,pullForward:true});
+ assert.deepEqual(plan.patches.map(p=>[p.id,p.after.slot]),[['future',2]]);
+ assert.deepEqual(plan.gaps,[]);
+ d.lessons=[row('manual-source',5,'day'),row('pair-a',3,'free',{blockId:'pair'}),
+  row('pair-b',4,'free',{blockId:'pair',blockOffset:1})];
+ d.overrides={'manual-source':{teacherId:'limited',slot:6}};
+ plan=E.optimize(d,day,{compact:true});
+ assert.deepEqual(plan.patches,[]);
+ assert.deepEqual(plan.gaps,[{classId:base.classId,slots:[5]}]);
+ d.overrides['manual-source'].slot=1;
+ plan=E.optimize(d,day,{compact:true});
+ assert.deepEqual(plan.patches.map(p=>[p.id,p.after.slot]),[['pair-a',2],['pair-b',3]]);
+ assert.deepEqual(plan.gaps,[]);
+ const pending=[1,2,3].map(slot=>row('basic-'+slot,slot,'limited',{parked:true}));
+ const limited=E.generateBase(d,pending,{maxSlot:4});
+ const counts=new Map();
+ for(const p of limited.patches)counts.set(p.after.date,(counts.get(p.after.date)||0)+1);
+ assert.equal(limited.patches.length,3);
+ assert([...counts.values()].every(n=>n===1));
+}
 let actual=JSON.parse(fs.readFileSync('seed.json','utf8'));
 assert.equal(E.validate(actual),true);
 assert.equal(actual.students,undefined);assert.equal(actual.documents,undefined);

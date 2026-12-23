@@ -187,7 +187,7 @@ func writeSpreadsheet(book SpreadsheetBook, format string) ([]byte, error) {
 				numeric := false
 				if row > 0 && len(s.Rows) > 0 && column < len(s.Rows[0]) {
 					switch strings.ToLower(s.Rows[0][column]) {
-					case "количество", "вместимость", "занятий в неделю", "длительность", "часов", "часов в неделю", "урок":
+					case "количество", "вместимость", "занятий в неделю", "длительность", "часов", "часов в неделю", "урок", "максимум уроков в день":
 						numeric = true
 					}
 				}

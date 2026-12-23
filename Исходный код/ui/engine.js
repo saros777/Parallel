@@ -322,7 +322,9 @@ function generateBase(db,template,options={}){
    if(trial.some(l=>!allowed(l)))continue;
    const issues=trial.flatMap((l,i)=>[...placed,...trial.slice(i+1)].flatMap(x=>pairIssues(l,x,db)));
    if(issues.length&&(strategy!=='emergency'||issues.some(x=>x!=='Учитель занят одновременно')))continue;
-   const list=[...placed,...trial],value=score(trial,list)+issues.length*2500;if(!best||value<best.value)best={trial,value};
+   const list=[...placed,...trial];
+   if(trial.some(l=>exceedsDailyLimit(teacher(l.teacherId),d,list)))continue;
+   const value=score(trial,list)+issues.length*2500;if(!best||value<best.value)best={trial,value};
   }
   if(!best){unresolved.push({...block[0],reason:'Нет места без пересечения и нарушения ограничений'});continue}
   block.forEach((l,i)=>{const after=best.trial[i];patches.push({id:l.id,before:{...l},after,reason:'Расстановка основного расписания'});placed.push(after)});
@@ -367,23 +369,83 @@ function transfer(db,lessonId,targetDate,targetSlot){
  if(newIssues(db,changes).length)throw Error('Перенос создаст новое пересечение. Выберите свободный слот или другого учителя.');
  return resolvePatches(db,changes);
 }
+function exceedsDailyLimit(teacher,day,rows){
+ const limit=teacher?.maxDailyLessons;
+ if(!Number.isInteger(limit)||limit<1)return false;
+ return new Set(rows.filter(l=>l.teacherId===teacher.id&&l.date===day&&!l.cancelled&&!l.parked&&!l.suspended).map(l=>l.slot)).size>limit;
+}
+function classWindows(rows){
+ const slots=new Set(rows.filter(l=>!l.suspended).map(l=>l.slot));
+ if(!slots.size)return [];
+ const windows=[],last=Math.max(...slots);
+ for(let slot=Math.min(...slots);slot<last;slot++)if(!slots.has(slot))windows.push(slot);
+ return windows;
+}
+function linkedClassBlock(rows,slot){
+ const slots=new Set([slot]),blocks=new Set(),members=new Set();
+ let changed=true;
+ while(changed){
+  changed=false;
+  for(const row of rows){
+   if(members.has(row)||!slots.has(row.slot)&&!blocks.has(row.blockId))continue;
+   members.add(row);slots.add(row.slot);
+   if(row.blockId)blocks.add(row.blockId);
+   changed=true;
+  }
+ }
+ return [...members];
+}
 function optimize(db,date,options={}){
  const work={...db,overrides:structuredClone(db.overrides||{})},changes=new Map(),unresolved=[];
  const ids=options.classIds||db.classes.map(c=>c.id);
+ const teachers=new Map(db.teachers.map(t=>[t.id,t]));
+ const weekday=(new Date(date+'T12:00:00Z').getUTCDay()+6)%7;
+ const weekEnd=options.pullForward?addDays(date,Math.max(0,4-weekday)):date;
+ const template=root.StudioModel?.expand(db,date,weekEnd)||db.lessons;
+ const originals=new Map(template.map(l=>[l.id,l]));
+ const extras=new Set((db.extraLessons||[]).map(l=>l.id));
  const dayCache=new Map();
  function rowsOn(day){
   if(!dayCache.has(day))dayCache.set(day,effectiveBetween(work,day,day));
   return dayCache.get(day);
  }
  const classRows=(day,classId)=>rowsOn(day).filter(l=>l.classId===classId&&!l.cancelled&&!l.parked);
- const safe=patch=>!newIssues(work,patch,rowsOn).length;
+ function safe(patches){
+  const changed=new Set(patches.map(p=>p.id));
+  const proposed=patches.map(p=>p.after);
+  for(const lesson of proposed){
+   const teacher=teachers.get(lesson.teacherId);
+   if(!teacher||teacher.hasMaternityVacation||absenceFor(lesson,work)||root.StudioModel?.restrictions(lesson,work).length)return false;
+   const projected=[...rowsOn(lesson.date).filter(l=>!changed.has(l.id)&&!l.cancelled&&!l.parked),...proposed];
+   if(projected.some(other=>{
+    if(other.id===lesson.id||other.date!==lesson.date||other.slot!==lesson.slot)return false;
+    if(other.classId===lesson.classId&&!disjoint(lesson,other,work))return true;
+    return !other.suspended&&other.teacherId===lesson.teacherId&&!sameTeachingBlock(lesson,other,work);
+   }))return false;
+   if(exceedsDailyLimit(teacher,lesson.date,projected))return false;
+  }
+  return !newIssues(work,patches,rowsOn).length;
+ }
+ function movable(lesson){
+  if(lesson.locked||lesson.suspended||absenceFor(lesson,work))return false;
+  if(changes.has(lesson.id))return true;
+  const original=originals.get(lesson.id);
+  return !extras.has(lesson.id)&&!replacementOriginal(lesson,original)&&
+   (!original||original.date===lesson.date&&original.slot===lesson.slot&&original.teacherId===lesson.teacherId);
+ }
+ function moveBlock(block,target,oldStart){
+  return block.map(before=>{
+   const slot=target+before.slot-oldStart;
+   return {id:before.id,before,after:{...before,date,slot,...slotInfo(work,before.classId,date,slot,rowsOn(date))}};
+  });
+ }
  function put(before,after,reason){
   const prev=changes.get(before.id);changes.set(before.id,{id:before.id,before:prev?.before||before,after,reason:prev?prev.reason+'; '+reason:reason});
   work.overrides[before.id]={...work.overrides[before.id],...after};
   dayCache.delete(before.date);
   dayCache.delete(after.date);
  }
- const original=effectiveRows(work,date,date);
+ const original=effectiveRows(work,date,date,template);
  const affected=original.filter(l=>ids.includes(l.classId)&&!l.cancelled&&!l.parked&&
   !classAbsenceFor(l,work)&&absencesFor(l,work).some(a=>!absenceAcknowledged(l,a)));
  const eligible=c=>!c.busy&&(c.subject||options.allowRelated!==false);
@@ -396,43 +458,42 @@ function optimize(db,date,options={}){
   else if(options.cancelUnresolved)put(l,{...l,cancelled:true,cancelReason:'Нет доступной замены: '+(absenceFor(l,work)?.reason||'отсутствие')},'Отмена без замены');
   else unresolved.push({...l,reason:'Нет подходящего свободного преподавателя'});
  }
- if(options.compact!==false){
-  // Iterative safe gap closing, allowing a later block to fill an earlier gap.
-  for(let pass=0;pass<3;pass++){
-   let moved=false;
-   for(const cid of ids){
-    const rows=classRows(date,cid);
-    const max=Math.max(0,...rows.map(x=>x.slot));
-    for(let target=1;target<max;target++){
-     const now=classRows(date,cid);
-     if(now.some(x=>x.slot===target))continue;
-     const sources=[...new Set(now.filter(x=>x.slot>target).map(x=>x.slot))].sort((a,b)=>a-b);
-     for(const slot of sources){
-      const block=now.filter(x=>x.slot===slot);
-      if(block.some(x=>x.locked||absenceFor(x,work)))continue;
-      const bell=slotInfo(work,cid,date,target,rowsOn(date));
-      const patch=block.map(x=>({id:x.id,before:x,after:{...x,slot:target,...bell}}));
-      if(!safe(patch))continue;
-      patch.forEach(p=>put(p.before,p.after,'Перенос '+slot+' → '+target));moved=true;break;
-     }
-    }
+ function compactMove(classId){
+  const rows=classRows(date,classId),currentWindows=classWindows(rows).length;
+  const slots=[...new Set(rows.map(l=>l.slot))].sort((a,b)=>b-a);
+  for(let target=1;target<slots[0];target++){
+   if(slots.includes(target))continue;
+   for(const slot of slots){
+    if(slot<=target)break;
+    const block=linkedClassBlock(rows,slot);
+    if(block.some(l=>l.slot<slot||!movable(l)))continue;
+    const patch=moveBlock(block,target,slot),moving=new Set(block.map(l=>l.id));
+    const remaining=rows.filter(l=>!moving.has(l.id));
+    if(patch.some(p=>remaining.some(l=>l.slot===p.after.slot)))continue;
+    const projected=[...remaining,...patch.map(p=>p.after)];
+    if(classWindows(projected).length>currentWindows||!safe(patch))continue;
+    return patch;
    }
-   if(!moved)break;
   }
+  return null;
+ }
+ if(options.compact!==false)for(const classId of ids){
+  let patch;
+  while((patch=compactMove(classId)))for(const p of patch)put(p.before,p.after,'Перенос на более ранний урок');
  }
  if(options.pullForward){
-  const weekday=(new Date(date+'T12:00:00Z').getUTCDay()+6)%7;
-  const weekEnd=addDays(date,4-weekday);
   for(const cid of ids){
    const max=Math.max(0,...classRows(date,cid).map(x=>x.slot));
    for(let target=1;target<max;target++){
     if(classRows(date,cid).some(x=>x.slot===target))continue;
-    const bell=slotInfo(work,cid,date,target,rowsOn(date));
     for(let sourceDay=addDays(date,1);sourceDay<=weekEnd;sourceDay=addDays(sourceDay,1)){
      const rows=classRows(sourceDay,cid),last=Math.max(0,...rows.map(x=>x.slot));
-     const block=rows.filter(x=>x.slot===last);
-     if(!block.length||block.some(x=>x.locked||absenceFor(x,work)))continue;
-     const patch=block.map(x=>({id:x.id,before:x,after:{...x,date,slot:target,...bell}}));
+     const block=linkedClassBlock(rows,last);
+     if(!block.length||block.some(l=>!movable(l)))continue;
+     const start=Math.min(...block.map(l=>l.slot));
+     if(target+last-start>=max||rows.some(l=>l.slot>=start&&!block.includes(l)))continue;
+     const patch=moveBlock(block,target,start);
+     if(patch.some(p=>classRows(date,cid).some(l=>l.slot===p.after.slot)))continue;
      if(!safe(patch))continue;
      patch.forEach(p=>put(p.before,p.after,'Перенос с '+p.before.date+' в свободное окно'));break;
     }
@@ -440,7 +501,8 @@ function optimize(db,date,options={}){
   }
  }
  const patches=resolvePatches(db,[...changes.values()]);
- return {patches,unresolved,errors:newIssues(db,patches)};
+ const gaps=ids.map(classId=>({classId,slots:classWindows(classRows(date,classId))})).filter(row=>row.slots.length);
+ return {patches,unresolved,gaps,errors:newIssues(db,patches)};
 }
 const api={id,addDays,effectiveRows,effective,effectiveBetween,minutes,overlap,disjoint,sameTeachingBlock,absenceFor,absencesFor,classAbsenceFor,absenceMatches,absenceAcknowledged,absenceNotice,pairIssues,conflicts,changeIssues,candidates,teachingAssignments,replacementLesson,replacementOriginal,activeReplacement,replacementPeriod,replacementRows,directReplacementPatches,directReplacementIssue,subjectFamily,slotInfo,rebuild,generateBase,validate,newIssues,transfer,optimize,patchedDB,resolvePatches,roomOnlyChange,profileKeys,profileNames,profileShort,classProfiles,profileAudience,profileRank,sortProfileRows,profileLines};
 root.ScheduleEngine=api;

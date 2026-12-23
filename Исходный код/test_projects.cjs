@@ -27,6 +27,20 @@ function fixture(){return {meta:{schemaVersion:'1.0',school:'Тест',academicY
  const bad=P.importPlan(d,[{kind:'courses',sheet:{name:'Уроки',rows:[['Учитель','Класс','Предмет','Занятий в неделю'],['Нет такого','5а','Математика','2']]}}]);assert.equal(bad.issues.length,1);assert.equal(JSON.stringify(d),old);
 }
 {
+ const d=fixture();
+ d.teachers[0].maxDailyLessons=4;
+ const [sheet]=P.exportBook(d,['teachers']).sheets;
+ assert.equal(sheet.rows[0].at(-1),'Максимум уроков в день');
+ assert.equal(sheet.rows[1].at(-1),'4');
+ const roundTrip=P.importPlan(fixture(),[{kind:'teachers',sheet}]);
+ assert.deepEqual(roundTrip.issues,[]);
+ assert.equal(roundTrip.next.teachers[0].maxDailyLessons,4);
+ const legacy={...sheet,rows:sheet.rows.map(row=>row.slice(0,-1))};
+ assert.equal(P.importPlan(d,[{kind:'teachers',sheet:legacy}]).next.teachers[0].maxDailyLessons,4);
+ sheet.rows[1][sheet.rows[1].length-1]='21';
+ assert.equal(P.importPlan(d,[{kind:'teachers',sheet}]).issues.length,1);
+}
+{
  const d=JSON.parse(fs.readFileSync('seed.json'));d.preferences={};const out=P.exportBook(d,['teachers','courses']),plan=P.importPlan(d,out.sheets.map((sheet,i)=>({sheet,kind:['teachers','courses'][i]})));assert.equal(plan.issues.length,0);assert.equal(plan.counts.added,0);assert.deepEqual(plan.next.courses.map(c=>c.weeklyHours),d.courses.map(c=>c.weeklyHours));
  const week=SM.anchor(d),full=E.effective(d).filter(l=>l.date>=week&&l.date<=SM.add(week,4)),range=E.effectiveBetween(d,week,SM.add(week,4));assert.deepEqual(range,full);
  const n=P.newProject(d,'План','2026-2027',true);assert.equal(n.courses.length,d.courses.filter(c=>c.teacherId&&c.weeklyHours>0).length);assert(n.courses.every(c=>c.weeklyHours>0));
