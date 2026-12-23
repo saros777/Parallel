@@ -1,0 +1,62 @@
+name: Verify published Parallel 5.4.47 MSI
+on:
+  push:
+    branches: [codex/verify-parallel-5.4.47]
+    paths: [.github/workflows/verify-published-5447.yml]
+permissions:
+  contents: read
+jobs:
+  rescan-published-msi:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Verify published bytes and check Defender
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = Join-Path $env:RUNNER_TEMP 'published-parallel-5447'
+          New-Item -ItemType Directory $folder | Out-Null
+          $file = Join-Path $folder 'Parallel-5.4.47-x64.msi'
+          $url = 'https://raw.githubusercontent.com/saros777/Parallel/715df2303c1e8e8f690fbdc4026312f098456733/releases/5.4.47/Parallel-5.4.47-x64.msi'
+          curl.exe --fail --silent --show-error --location $url --output $file
+          if ($LASTEXITCODE -ne 0) { throw 'Published installer could not be downloaded' }
+          $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+          if ($actual -ne 'E4D0159CED55FBAA2DE38E671A92AAAB7A5459FFA923F43FC3FEA6BD88A68CBC') { throw 'Published installer checksum mismatch' }
+          Write-Output "Published SHA256: $actual"
+          Write-Output "MSI signature: $((Get-AuthenticodeSignature -LiteralPath $file).Status)"
+          $service = Get-Service WinDefend
+          if ($service.Status -ne 'Running') {
+            Set-Service WinDefend -StartupType Automatic
+            Start-Service WinDefend
+          }
+          Set-MpPreference -SubmitSamplesConsent 2
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+              if ($attempt -eq 2) { Update-MpSignature -UpdateSource MMPC }
+              else { Update-MpSignature -UpdateSource MicrosoftUpdateServer }
+              break
+            } catch {
+              if ($attempt -eq 3) { throw }
+              Start-Sleep -Seconds 10
+            }
+          }
+          $status = Get-MpComputerStatus
+          if (-not $status.AMServiceEnabled -or -not $status.AntivirusEnabled) { throw 'Microsoft Defender is unavailable' }
+          $status | Select-Object AMEngineVersion,AntivirusSignatureVersion,AntivirusSignatureLastUpdated,RealTimeProtectionEnabled | Format-List
+          Set-Content -LiteralPath $file -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3`r`n"
+          $scanner = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
+          & $scanner -Scan -ScanType 3 -File $file
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $file)) { throw 'Defender did not clear the published MSI in this environment' }
+          Write-Output 'Custom Defender scan completed for the exact published MSI marked as downloaded from the Internet.'
+      - name: Record antivirus findings
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $findings = @(Get-MpThreat -ErrorAction Stop)
+          if ($findings.Count) {
+            $findings | Select-Object ThreatID,ThreatName,SeverityID | Format-List
+            Get-MpThreatDetection | Select-Object ThreatID,Resources,ActionSuccess | Format-List
+            throw 'Microsoft Defender recorded a detection'
+          }
+          Write-Output 'Microsoft Defender recorded no threats in this test.'
