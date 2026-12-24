@@ -26,10 +26,32 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           sdkmanager --install 'platforms;android-34' 'build-tools;35.0.0' 'platform-tools' 'emulator' 'system-images;android-34;default;x86_64' > "$RUNNER_TEMP/sdk.log" || { tail -c 1500 "$RUNNER_TEMP/sdk.log"; exit 1; }
-          echo no | avdmanager create avd --force -n parallel34 -k 'system-images;android-34;default;x86_64' -d pixel_5
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          mkdir -p "$ANDROID_AVD_HOME/parallel34.avd"
+          printf 'avd.ini.encoding=UTF-8\npath=%s/parallel34.avd\ntarget=android-34\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/parallel34.ini"
+          cat > "$ANDROID_AVD_HOME/parallel34.avd/config.ini" <<'AVD'
+          AvdId=parallel34
+          image.sysdir.1=system-images/android-34/default/x86_64/
+          abi.type=x86_64
+          tag.id=default
+          hw.cpu.arch=x86_64
+          hw.cpu.ncore=2
+          hw.ramSize=2048
+          hw.lcd.width=1080
+          hw.lcd.height=2340
+          hw.lcd.density=420
+          hw.keyboard=yes
+          hw.gpu.enabled=yes
+          disk.dataPartition.size=4G
+          AVD
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx parallel34
       - name: Build with an ephemeral test certificate
         run: |
           set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
           umask 077
           export PARALLEL_KEYSTORE="$RUNNER_TEMP/test.p12" PARALLEL_PASSWORD_FILE="$RUNNER_TEMP/pass"
           openssl rand -hex 20 > "$PARALLEL_PASSWORD_FILE"
