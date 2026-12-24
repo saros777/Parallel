@@ -1,0 +1,70 @@
+name: Android 14 emulator
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/parallel-5.4-desktop]
+    paths:
+      - '.github/workflows/android-test.yml'
+      - 'android/**'
+      - 'Исходный код/ui/**'
+permissions:
+  contents: read
+jobs:
+  android-14:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare Android SDK and a clean API 34 device
+        run: |
+          set -euo pipefail
+          if [[ ! -w /dev/kvm ]]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          sdkmanager --install 'platforms;android-34' 'build-tools;35.0.0' 'platform-tools' 'emulator' 'system-images;android-34;default;x86_64' > "$RUNNER_TEMP/sdk.log" || { tail -c 1500 "$RUNNER_TEMP/sdk.log"; exit 1; }
+          echo no | avdmanager create avd --force -n parallel34 -k 'system-images;android-34;default;x86_64' -d pixel_5
+      - name: Build with an ephemeral test certificate
+        run: |
+          set -euo pipefail
+          umask 077
+          export PARALLEL_KEYSTORE="$RUNNER_TEMP/test.p12" PARALLEL_PASSWORD_FILE="$RUNNER_TEMP/pass"
+          openssl rand -hex 20 > "$PARALLEL_PASSWORD_FILE"
+          keytool -genkeypair -alias parallel -dname CN=Emulator -keyalg RSA -keysize 3072 -validity 1 -storetype PKCS12 -keystore "$PARALLEL_KEYSTORE" -storepass:file "$PARALLEL_PASSWORD_FILE"
+          android/build.sh "$RUNNER_TEMP/test.apk"
+          rm "$PARALLEL_KEYSTORE" "$PARALLEL_PASSWORD_FILE"
+          python3 - "$RUNNER_TEMP/test.apk" <<'PY'
+          import hashlib, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as f:
+              for prefix in ('assets/', 'classes', 'AndroidManifest', 'resources.arsc'):
+                  content = b''.join(f.read(n) for n in sorted(f.namelist()) if n.startswith(prefix))
+                  print(prefix, hashlib.sha256(content).hexdigest())
+          PY
+      - name: Install, open a timetable, save a copy and restart
+        run: |
+          set -euo pipefail
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd parallel34 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          trap 'adb emu kill || true' EXIT
+          for i in {1..120}; do
+            kill -0 "$pid" || { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 2
+          done
+          adb shell getprop ro.build.version.release
+          adb shell wm dismiss-keyguard
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell dumpsys webviewupdate | sed -n "1,15p"
+          adb install "$RUNNER_TEMP/test.apk"
+          adb logcat -c
+          python3 -u android/test_emulator.py 2> "$RUNNER_TEMP/result.log" || {
+            head -c 1800 "$RUNNER_TEMP/result.log" | tr "\n" " " | sed "s/^/::error::/"
+            echo
+            cat "$RUNNER_TEMP/result.log"
+            adb logcat -d -s AndroidRuntime:E chromium:V WebViewFactory:V ActivityTaskManager:I | tail -70
+            exit 1
+          }
