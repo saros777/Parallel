@@ -110,7 +110,10 @@ def action(key, *names):
 
 def downloads():
     nodes = screen()
-    if find(nodes, "Downloads") is None:
+    if find(nodes, "Downloads") is not None:
+        if find(nodes, "Show roots", "Open navigation drawer") is not None:
+            return  # Downloads is already the current folder in the toolbar.
+    else:
         tap(wait_for("Show roots", "Open navigation drawer"))
     tap(wait_for("Downloads"))
 
@@ -141,7 +144,8 @@ def save(folder, prefix):
 
 
 def run(folder):
-    if shell("getprop", "ro.kernel.qemu") != "1" or shell("getprop", "ro.build.version.sdk") != "34":
+    emulator = any(shell("getprop", key) == "1" for key in ("ro.boot.qemu", "ro.kernel.qemu"))
+    if not emulator or shell("getprop", "ro.build.version.sdk") != "34":
         raise RuntimeError("Select an API 34 emulator via ANDROID_SERIAL")
     fixture(folder / SOURCE)
     adb("push", folder / SOURCE, DOWNLOAD + SOURCE)
