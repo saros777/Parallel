@@ -101,9 +101,10 @@ function profileLines(rows,db,classId){
  });
 }
 function disjoint(a,b,db){
- if(a.groupId&&b.groupId&&a.groupId!==b.groupId){const ga=(db.groups||[]).find(g=>g.id===a.groupId),gb=(db.groups||[]).find(g=>g.id===b.groupId);if(ga&&gb&&ga.classId===gb.classId&&ga.subjectId===gb.subjectId)return true;}
+ // A profile may include several directory groups. Check the actual pupils first.
  const aa=audience(a,db),bb=audience(b,db);
- if(aa&&bb)return !aa.some(x=>bb.includes(x));
+ if(aa||bb)return !!(aa?.length&&bb?.length&&!aa.some(x=>bb.includes(x)));
+ if(a.groupId&&b.groupId&&a.groupId!==b.groupId){const ga=(db.groups||[]).find(g=>g.id===a.groupId),gb=(db.groups||[]).find(g=>g.id===b.groupId);if(ga&&gb&&ga.classId===gb.classId&&ga.subjectId===gb.subjectId)return true;}
  function ordinal(n){if(/первая|первой/i.test(n))return '1';if(/вторая|второй/i.test(n))return '2';return n.match(/(?:^|\D)([12])(?:\D|$)/)?.[1]}
  const ga=ordinal(a.groupName||''),gb=ordinal(b.groupName||'');
  return !!(ga&&gb&&ga!==gb);
@@ -413,25 +414,28 @@ function optimize(db,date,options={}){
  function safe(patches){
   const changed=new Set(patches.map(p=>p.id));
   const proposed=patches.map(p=>p.after);
+  const projected=[...rowsOn(date).filter(l=>!changed.has(l.id)&&!l.cancelled&&!l.parked),...proposed];
   for(const lesson of proposed){
    const teacher=teachers.get(lesson.teacherId);
    if(!teacher||teacher.hasMaternityVacation||absenceFor(lesson,work)||root.StudioModel?.restrictions(lesson,work).length)return false;
-   const projected=[...rowsOn(lesson.date).filter(l=>!changed.has(l.id)&&!l.cancelled&&!l.parked),...proposed];
+   if(lesson.date!==date||lesson.suspended)return false;
    if(projected.some(other=>{
     if(other.id===lesson.id||other.date!==lesson.date||other.slot!==lesson.slot)return false;
     if(other.classId===lesson.classId&&!disjoint(lesson,other,work))return true;
-    return !other.suspended&&other.teacherId===lesson.teacherId&&!sameTeachingBlock(lesson,other,work);
+    return !other.suspended&&other.teacherId===lesson.teacherId;
    }))return false;
    if(exceedsDailyLimit(teacher,lesson.date,projected))return false;
   }
   return !newIssues(work,patches,rowsOn).length;
  }
- function movable(lesson){
-  if(lesson.locked||lesson.suspended||absenceFor(lesson,work))return false;
-  if(changes.has(lesson.id))return true;
+ function manuallyPlaced(lesson){
   const original=originals.get(lesson.id);
-  return !extras.has(lesson.id)&&!replacementOriginal(lesson,original)&&
-   (!original||original.date===lesson.date&&original.slot===lesson.slot&&original.teacherId===lesson.teacherId);
+  return extras.has(lesson.id)||lesson.placementForced||replacementOriginal(lesson,original)||
+   original&&['date','slot','teacherId','subjectId','classId','groupId','groupName'].some(k=>(original[k]??null)!==(lesson[k]??null))||
+   lesson.profileManual&&JSON.stringify(lesson.profileAudience)!==JSON.stringify(original?.profileAudience);
+ }
+ function movable(lesson){
+  return !lesson.locked&&!lesson.suspended&&!absenceFor(lesson,work)&&(changes.has(lesson.id)||!manuallyPlaced(lesson));
  }
  function moveBlock(block,target,oldStart){
   return block.map(before=>{
@@ -448,43 +452,121 @@ function optimize(db,date,options={}){
  const original=effectiveRows(work,date,date,template);
  const affected=original.filter(l=>ids.includes(l.classId)&&!l.cancelled&&!l.parked&&
   !classAbsenceFor(l,work)&&absencesFor(l,work).some(a=>!absenceAcknowledged(l,a)));
- const eligible=c=>!c.busy&&(c.subject||options.allowRelated!==false);
- const counts=new Map(affected.map(l=>[l.id,candidates(l,work,original).filter(eligible).length]));
- affected.sort((a,b)=>counts.get(a.id)-counts.get(b.id));
- for(const l of affected){
-  if(l.locked){unresolved.push({...l,reason:'Закрепленный урок: требуется ручное решение'});continue}
-  const candidate=candidates(l,work,rowsOn(date)).filter(eligible).find(c=>safe([{id:l.id,before:l,after:replacementLesson(l,c.teacher.id,work)}]));
-  if(candidate)put(l,resolvePatches(work,[{id:l.id,before:l,after:replacementLesson(l,candidate.teacher.id,work)}])[0].after,'Замена учителя');
-  else if(options.cancelUnresolved)put(l,{...l,cancelled:true,cancelReason:'Нет доступной замены: '+(absenceFor(l,work)?.reason||'отсутствие')},'Отмена без замены');
-  else unresolved.push({...l,reason:'Нет подходящего свободного преподавателя'});
- }
- function compactMove(classId){
-  const rows=classRows(date,classId),currentWindows=classWindows(rows).length;
-  const slots=[...new Set(rows.map(l=>l.slot))].sort((a,b)=>b-a);
-  for(let target=1;target<slots[0];target++){
-   if(slots.includes(target))continue;
-   for(const slot of slots){
-    if(slot<=target)break;
-    const block=linkedClassBlock(rows,slot);
-    if(block.some(l=>l.slot<slot||!movable(l)))continue;
-    const patch=moveBlock(block,target,slot),moving=new Set(block.map(l=>l.id));
-    const remaining=rows.filter(l=>!moving.has(l.id));
-    if(patch.some(p=>remaining.some(l=>l.slot===p.after.slot)))continue;
-    const projected=[...remaining,...patch.map(p=>p.after)];
-    if(classWindows(projected).length>currentWindows||!safe(patch))continue;
-    return patch;
+ // Start with the most constrained lessons. Count actual free periods and
+ // available daily capacity, including the classes outside the current filter.
+ const choices=new Map(affected.map(l=>[l.id,candidates(l,work,original).filter(c=>
+  !c.busy&&(c.subject||options.allowRelated!==false)&&
+  !exceedsDailyLimit(c.teacher,date,[...original,replacementLesson(l,c.teacher.id,work)]))]));
+ affected.sort((a,b)=>choices.get(a.id).length-choices.get(b.id).length);
+ const replace=(l,c)=>({id:l.id,before:l,after:replacementLesson(l,c.teacher.id,work)});
+ function replacements(l){
+  for(const candidate of choices.get(l.id)){
+   const patch=replace(l,candidate);
+   if(safe([patch]))return [patch];
+  }
+  // An earlier automatic choice can occupy the last place for this lesson.
+  // Try to free that period or the last hour of a daily quota, as one change.
+  for(const candidate of choices.get(l.id)){
+   const patch=replace(l,candidate);
+   for(const assigned of changes.values()){
+    if(assigned.after.cancelled||assigned.after.teacherId!==candidate.teacher.id||
+     assigned.after.slot!==l.slot&&!candidate.teacher.maxDailyLessons)continue;
+    for(const alternative of choices.get(assigned.id)){
+     if(alternative.teacher.id===candidate.teacher.id)continue;
+     const pair=[replace(assigned.before,alternative),patch];
+     if(safe(pair))return pair;
+    }
    }
   }
   return null;
  }
- if(options.compact!==false)for(const classId of ids){
-  let patch;
-  while((patch=compactMove(classId)))for(const p of patch)put(p.before,p.after,'Перенос на более ранний урок');
+ for(const l of affected){
+  if(l.locked||manuallyPlaced(l)){
+   unresolved.push({...l,reason:l.locked?'Закреплённый урок требует ручного решения':'Урок изменён вручную. Проверьте отсутствие учителя.'});continue;
+  }
+  const planned=replacements(l);
+  if(planned)for(const p of resolvePatches(work,planned))put(p.before,p.after,'Замена учителя');
+  else if(options.cancelUnresolved)put(l,{...l,cancelled:true,cancelReason:'Нет доступной замены: '+(absenceFor(l,work)?.reason||'отсутствие')},'Отмена без замены');
+  else unresolved.push({...l,reason:'Нет подходящего свободного преподавателя'});
  }
+ function compactMove(classId){
+  const rows=classRows(date,classId),active=rows.filter(l=>!l.suspended);
+  if(!active.length)return null;
+  const last=Math.max(...active.map(l=>l.slot)),windows=classWindows(active).length;
+  if(!windows&&active.some(l=>l.slot===1))return null;
+  const external=rowsOn(date).filter(l=>l.classId!==classId&&!l.suspended&&!l.cancelled&&!l.parked);
+  const blocks=[],seen=new Set();
+  for(const row of rows){
+   if(seen.has(row.id))continue;
+   const block=linkedClassBlock(rows,row.slot);
+   block.forEach(l=>seen.add(l.id));
+   const start=Math.min(...block.map(l=>l.slot)),end=Math.max(...block.map(l=>l.slot));
+   const choices=[{shift:0,patch:[]}];
+   // Keep an entire pair or parallel set of groups together. A short shift
+   // later is allowed only as part of a plan that finishes the day earlier.
+   if(block.every(movable))for(let dest=1;dest+end-start<=last;dest++){
+    if(dest===start)continue;
+    const patch=moveBlock(block,dest,start);
+    if(patch.some(({after:l})=>absenceFor(l,work)||root.StudioModel?.restrictions(l,work).length||
+     external.some(o=>o.slot===l.slot&&o.teacherId===l.teacherId)))continue;
+    choices.push({shift:dest-start,patch});
+   }
+   blocks.push({slots:[...new Set(block.map(l=>l.slot))],active:[...new Set(block.filter(l=>!l.suspended).map(l=>l.slot))],choices});
+  }
+  blocks.sort((a,b)=>a.choices.length-b.choices.length||b.slots.length-a.slots.length);
+  // Bounded search over complete class layouts. Validate the best few against
+  // the actual room allocator, daily limits and all classes before committing.
+  const occupied=new Set(),plans=[],pending=[];
+  let budget=5000;
+  const better=(a,b)=>a.gaps-b.gaps||a.end-b.end||a.patch.length-b.patch.length||a.distance-b.distance;
+  function visit(index,first,end,count,distance,later){
+   if(--budget<0)return;
+   if(index===blocks.length){
+    const gaps=end-first+1-count;
+    if(!pending.length||gaps>windows||end===last&&(later||gaps===windows))return;
+    const plan={gaps,end,patch:pending.slice(),distance};
+    if(plans.length===12&&better(plan,plans.at(-1))>=0)return;
+    plans.push(plan);plans.sort(better);
+    if(plans.length>12)plans.pop();
+    return;
+   }
+   const block=blocks[index];
+   for(const {shift,patch} of block.choices){
+    if(budget<0)return;
+    if(block.slots.some(s=>occupied.has(s+shift)))continue;
+    block.slots.forEach(s=>occupied.add(s+shift));
+    pending.push(...patch);
+    const slots=block.active.map(s=>s+shift);
+    visit(index+1,Math.min(first,...slots),Math.max(end,...slots),count+slots.length,distance+Math.abs(shift),later||shift>0);
+    pending.length-=patch.length;
+    block.slots.forEach(s=>occupied.delete(s+shift));
+   }
+  }
+  visit(0,Infinity,0,0,0,false);
+  return plans.find(plan=>safe(plan.patch))?.patch;
+ }
+ function compactClasses(){
+  if(options.compact===false)return;
+  // A move in another class can release a teacher needed by an earlier class.
+  for(let pass=0;pass<3;pass++){
+   let improved=false;
+   for(const classId of ids){
+    const patch=compactMove(classId);
+    if(!patch)continue;
+    improved=true;
+    for(const p of patch)put(p.before,p.after,'Уплотнение расписания');
+   }
+   if(!improved)break;
+  }
+ }
+ compactClasses();
  if(options.pullForward){
   for(const cid of ids){
-   const max=Math.max(0,...classRows(date,cid).map(x=>x.slot));
-   for(let target=1;target<max;target++){
+   const current=classRows(date,cid).filter(l=>!l.suspended);
+   if(!current.length)continue;
+   const max=Math.max(...current.map(x=>x.slot)),first=Math.min(...current.map(x=>x.slot));
+   const targets=[...classWindows(current),...Array.from({length:first-1},(_,i)=>first-1-i)];
+   for(const target of targets){
     if(classRows(date,cid).some(x=>x.slot===target))continue;
     for(let sourceDay=addDays(date,1);sourceDay<=weekEnd;sourceDay=addDays(sourceDay,1)){
      const rows=classRows(sourceDay,cid),last=Math.max(0,...rows.map(x=>x.slot));
@@ -494,13 +576,16 @@ function optimize(db,date,options={}){
      if(target+last-start>=max||rows.some(l=>l.slot>=start&&!block.includes(l)))continue;
      const patch=moveBlock(block,target,start);
      if(patch.some(p=>classRows(date,cid).some(l=>l.slot===p.after.slot)))continue;
-     if(!safe(patch))continue;
+     const existing=classRows(date,cid);
+     if(classWindows([...existing,...patch.map(p=>p.after)]).length>classWindows(existing).length||!safe(patch))continue;
      patch.forEach(p=>put(p.before,p.after,'Перенос с '+p.before.date+' в свободное окно'));break;
     }
    }
   }
  }
- const patches=resolvePatches(db,[...changes.values()]);
+ if(options.pullForward)compactClasses();
+ const patches=resolvePatches(db,[...changes.values()].filter(({before,after})=>
+  before.date!==after.date||before.slot!==after.slot||before.teacherId!==after.teacherId||!!before.cancelled!==!!after.cancelled));
  const gaps=ids.map(classId=>({classId,slots:classWindows(classRows(date,classId))})).filter(row=>row.slots.length);
  return {patches,unresolved,gaps,errors:newIssues(db,patches)};
 }

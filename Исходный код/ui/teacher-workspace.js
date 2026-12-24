@@ -60,11 +60,19 @@ function teacherRoomOption(room,selected=false){return `<option value="${h(room.
 editDirectory=function(kind,id=null,initial={},back=null){
  if(kind!=='teachers')return directoryEditTables(kind,id,initial,back);
  const old=id?db.teachers.find(t=>t.id===id):{id:'teacher-'+crypto.randomUUID(),name:'',workDays:[1,2,3,4,5],allowedSlots:[1,2,3,4,5,6,7,8]};
- const allowed=old.allowedSlots||[1,2,3,4,5,6,7,8],n=Math.max(8,...allowed,...Object.values(old.availability||{}).flat()),available=d=>old.availability?old.availability[d]||[]:(old.workDays||[1,2,3,4,5]).includes(d)?allowed:[],policy=settings.roomPolicy||{},legacyRoom=policy.teacherRooms?.[old.id],roomRule=policy.teacherRules?.[old.id]||{mode:legacyRoom?'fixed':'none',rooms:legacyRoom?[legacyRoom]:[],forbidden:[]},sortedRooms=teacherSortedRooms(),priorityRooms=[...(roomRule.rooms||[]).map(id=>db.rooms.find(r=>r.id===id)).filter(Boolean),...sortedRooms.filter(r=>!(roomRule.rooms||[]).includes(r.id))];
+ const allowed=old.allowedSlots||[1,2,3,4,5,6,7,8],n=Math.max(8,...allowed,...Object.values(old.availability||{}).flat());
+ function available(d){
+  if(!old.availability)return (old.workDays||[1,2,3,4,5]).includes(d)?allowed:[];
+  // A partial spreadsheet import may have narrowed the working days or periods.
+  if(old.workDays?.length&&!old.workDays.includes(d))return [];
+  return (old.availability[d]||[]).filter(slot=>!old.allowedSlots?.length||allowed.includes(slot));
+ }
+ const policy=settings.roomPolicy||{},legacyRoom=policy.teacherRooms?.[old.id],roomRule=policy.teacherRules?.[old.id]||{mode:legacyRoom?'fixed':'none',rooms:legacyRoom?[legacyRoom]:[],forbidden:[]},sortedRooms=teacherSortedRooms(),priorityRooms=[...(roomRule.rooms||[]).map(id=>db.rooms.find(r=>r.id===id)).filter(Boolean),...sortedRooms.filter(r=>!(roomRule.rooms||[]).includes(r.id))];
  dialog(id?'Учитель: '+old.name:'Новый учитель',`<div class="directory-form">${dirInput('name','ФИО',old.name)}${dirInput('short','Фамилия и инициалы',old.shortName||short(old.name))}${dirInput('color','Цвет карточек',teacherHex(old.id,old.color),'color')}${dirInput('slots','Уроки во все выбранные дни',allowed.join(', '))}</div><h3>Рабочее время</h3><label class="field">Максимум уроков в день<input id="teacher-max-daily" type="number" min="1" max="20" placeholder="Без отдельного лимита" value="${h(old.maxDailyLessons??'')}"></label><p class="hint">Автоматический расчёт использует дневной максимум и номера уроков, отмеченные галочками.</p><div class="week-days">${[1,2,3,4,5,6,0].map(d=>`<label><input type="checkbox" data-work-day="${d}" ${available(d).length?'checked':''}>${days[d]}</label>`).join('')}<button id="teacher-apply-slots">Применить номера ко дням</button></div><div class="table-wrap"><table class="availability-grid"><thead><tr><th>День</th>${Array.from({length:n},(_,i)=>`<th>${i+1}</th>`).join('')}</tr></thead><tbody>${[1,2,3,4,5,6,0].map(d=>`<tr><th>${days[d]}</th>${Array.from({length:n},(_,i)=>`<td><input type="checkbox" data-availability-day="${d}" data-availability-slot="${i+1}" aria-label="${days[d]} урок ${i+1}" ${available(d).includes(i+1)?'checked':''}></td>`).join('')}</tr>`).join('')}</tbody></table></div><h3>Кабинеты</h3><div class="directory-form"><label>Правило кабинета<select id="dir-room-mode"><option value="none" ${roomRule.mode==='none'?'selected':''}>Нет закрепления</option><option value="preferred" ${roomRule.mode==='preferred'?'selected':''}>Предпочтительные по порядку</option><option value="fixed" ${roomRule.mode==='fixed'?'selected':''}>Строго кабинет по умолчанию</option></select></label><label id="teacher-room-fixed-wrap">Строгий кабинет<select id="dir-room-fixed"><option value="">Нет</option>${sortedRooms.map(r=>teacherRoomOption(r,roomRule.mode==='fixed'&&roomRule.rooms?.[0]===r.id)).join('')}</select></label><div id="teacher-room-priority-wrap" class="full"><label>Предпочтительные кабинеты — выберите и расставьте по порядку</label><div class="teacher-room-picker"><select id="dir-room-priority" multiple size="7" aria-label="Предпочтительные кабинеты">${priorityRooms.map(r=>teacherRoomOption(r,(roomRule.rooms||[]).includes(r.id))).join('')}</select><div class="teacher-room-order"><button type="button" id="teacher-room-up" title="Выше по приоритету">↑</button><button type="button" id="teacher-room-down" title="Ниже по приоритету">↓</button><button type="button" id="teacher-room-clear" title="Снять выбор">Нет</button></div></div></div><label class="full">Нежелательные / запрещённые кабинеты<select id="dir-room-forbidden" multiple size="6">${sortedRooms.map(r=>teacherRoomOption(r,(roomRule.forbidden||[]).includes(r.id))).join('')}</select></label></div><p class="hint">При строгом правиле всегда назначается выбранный кабинет. В предпочтительном режиме порядок сверху вниз учитывается при автоподборе; затем минимизируются переходы учителя. Запрещённые кабинеты не назначаются автоматически.</p><p class="error" id="dir-error"></p>`,[{text:'Отмена',action:()=>$('#dialog').close()},{text:'Сохранить',class:'primary',action:()=>{try{
   const name=$('#dir-name').value.trim();if(!name)throw Error('Укажите ФИО');if(db.teachers.some(t=>t.id!==old.id&&t.name.toLowerCase()===name.toLowerCase()))throw Error('Такой учитель уже существует');
   const daily=$('#teacher-max-daily'),maximum=daily.valueAsNumber;
   if(daily.validity.badInput||daily.value!==''&&(!Number.isInteger(maximum)||maximum<1||maximum>20))throw Error('Дневной максимум должен быть целым числом от 1 до 20');
+  ProjectModel.slots($('#dir-slots').value,n);
   const availability={};for(const d of [1,2,3,4,5,6,0])availability[d]=$$(`[data-availability-day="${d}"]:checked`).map(e=>+e.dataset.availabilitySlot);
   const next={...old,name,shortName:$('#dir-short').value.trim()||short(name),color:$('#dir-color').value,availability,workDays:Object.keys(availability).map(Number).filter(d=>availability[d].length),allowedSlots:[...new Set(Object.values(availability).flat())].sort((a,b)=>a-b),studioEdited:true};
   if(daily.value)next.maxDailyLessons=maximum;else delete next.maxDailyLessons;
@@ -72,8 +80,40 @@ editDirectory=function(kind,id=null,initial={},back=null){
   if(mode==='fixed'&&rooms.length!==1)throw Error('Для строгого закрепления укажите ровно один кабинет');if(rooms.some(r=>forbidden.includes(r)))throw Error('Кабинет не может быть одновременно приоритетным и запрещённым');
   transact('Учитель: '+name,()=>{const i=db.teachers.findIndex(t=>t.id===old.id);if(i<0)db.teachers.push(next);else db.teachers[i]=next;db.classes.forEach(c=>{if(c.classHeadId===old.id||c.classHeadName===old.name){c.classHeadId=old.id;c.classHeadName=name}});settings.roomPolicy??={schema:1,enabled:true,pool:db.rooms.map(r=>r.id)};settings.roomPolicy.enabled=true;settings.roomPolicy.teacherRules??={};settings.roomPolicy.teacherRooms??={};settings.roomPolicy.teacherRules[old.id]={mode,rooms,forbidden};if(rooms[0])settings.roomPolicy.teacherRooms[old.id]=rooms[0];else delete settings.roomPolicy.teacherRooms[old.id]});directoryTeacherId=old.id;$('#dialog').close();if(back)back();else renderDirectory();
  }catch(e){$('#dir-error').textContent=e.message}}}]);
- function fillDays(){try{const selected=new Set($$('[data-work-day]:checked').map(x=>+x.dataset.workDay)),periods=new Set(ProjectModel.slots($('#dir-slots').value));$$('[data-availability-day]').forEach(x=>x.checked=selected.has(+x.dataset.availabilityDay)&&periods.has(+x.dataset.availabilitySlot))}catch(e){$('#dir-error').textContent=e.message}}
- $('#teacher-apply-slots').onclick=fillDays;$('#dir-slots').onchange=fillDays;$$('[data-work-day]').forEach(e=>e.onchange=fillDays);$$('[data-availability-day]').forEach(x=>x.onchange=()=>{$(`[data-work-day="${x.dataset.availabilityDay}"]`).checked=!!$(`[data-availability-day="${x.dataset.availabilityDay}"]:checked`)});
+ // A day checkbox affects its own row. Keep its edited slots until the dialog closes.
+ const savedDays=new Map();
+ const dayBoxes=d=>$$(`[data-availability-day="${d}"]`);
+ function setDay(day,periods){
+  const boxes=dayBoxes(day.dataset.workDay);
+  for(const box of boxes)box.checked=periods.includes(+box.dataset.availabilitySlot);
+  day.checked=boxes.some(box=>box.checked);
+ }
+ function fillDays(){
+  try{
+   const periods=ProjectModel.slots($('#dir-slots').value,n);
+   for(const day of $$('[data-work-day]:checked'))setDay(day,periods);
+   $('#dir-error').textContent='';
+  }catch(e){$('#dir-error').textContent=e.message}
+ }
+ $('#teacher-apply-slots').onclick=fillDays;
+ $('#dir-slots').onchange=fillDays;
+ for(const day of $$('[data-work-day]'))day.onchange=()=>{
+  const d=day.dataset.workDay;
+  if(!day.checked){
+   savedDays.set(d,dayBoxes(d).filter(box=>box.checked).map(box=>+box.dataset.availabilitySlot));
+   setDay(day,[]);
+   return;
+  }
+  try{
+   setDay(day,savedDays.get(d)??ProjectModel.slots($('#dir-slots').value,n));
+   savedDays.delete(d);
+  }catch(e){day.checked=false;$('#dir-error').textContent=e.message}
+ };
+ for(const box of $$('[data-availability-day]'))box.onchange=()=>{
+  const d=box.dataset.availabilityDay;
+  savedDays.delete(d);
+  $(`[data-work-day="${d}"]`).checked=dayBoxes(d).some(x=>x.checked);
+ };
  function roomMode(){const mode=$('#dir-room-mode').value;$('#teacher-room-fixed-wrap').classList.toggle('teacher-room-hidden',mode!=='fixed');$('#teacher-room-priority-wrap').classList.toggle('teacher-room-hidden',mode!=='preferred')}
  function movePriority(direction){const select=$('#dir-room-priority'),chosen=[...select.options].filter(o=>o.selected);if(direction<0){for(const o of chosen)if(o.previousElementSibling&&!o.previousElementSibling.selected)select.insertBefore(o,o.previousElementSibling)}else{for(const o of chosen.reverse())if(o.nextElementSibling&&!o.nextElementSibling.selected)select.insertBefore(o.nextElementSibling,o)}select.focus()}
  $('#dir-room-mode').onchange=roomMode;$('#teacher-room-up').onclick=()=>movePriority(-1);$('#teacher-room-down').onclick=()=>movePriority(1);$('#teacher-room-clear').onclick=()=>{[...$('#dir-room-priority').options].forEach(o=>o.selected=false)};roomMode();

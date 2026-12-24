@@ -27,7 +27,7 @@ showPrint=function(options){
  const drafts={...savedLayouts.layouts};
  let prefs={...drafts[initialView==='teachers'||initialView==='classes'?initialView:savedLayouts.view]},drawTimer,allFit=false,exporting=false;
  const native=window.DESKTOP?.native?window.go?.main?.DesktopBridge:null;
- const printVersion=window.DESKTOP?.version||'5.4.47';
+ const printVersion=window.DESKTOP?.version||'5.4.48';
  const shareMax=typeof native?.SendMAXSchedule==='function';
  const shareWeb=typeof native?.OpenChatPhoto==='function'&&typeof native?.ValidateChatDestination==='function';
  const sendMAXWeb=typeof native?.SendMAXWebPhoto==='function';
@@ -109,6 +109,10 @@ showPrint=function(options){
   const {name,blob}=await createScheduleJPEG($('#paper-preview'),printDate,prefs.view);
   return download(name,blob,'image/jpeg');
  })},
+ ...window.parallelShareImage?[{text:'Поделиться фото',action:()=>exportPrint('JPEG',async()=>{
+  const {name,blob}=await createScheduleJPEG($('#paper-preview'),printDate,prefs.view,6144,12e6);
+  return window.parallelShareImage(name,blob);
+ })}]:[],
  ...shareWeb?[{text:'Скопировать фото и открыть чат',action:()=>openWebPhoto(true)}]:[]
  ]);
  const modal=$('#dialog'),settingsStatus=document.createElement('span');
@@ -271,6 +275,7 @@ showPrint=function(options){
   for(const idx of [1,2,4])$('#dialog-action-'+idx).disabled=exporting||!allFit;
   $('#dialog-action-3').disabled=exporting||!classes.length;
   if(shareMax)$('#print-max-send').disabled=exporting||!allFit||!maxTarget||maxChanging||!!printWebJob?.pending;
+  if(window.parallelShareImage)$('#dialog-action-5').disabled=exporting||!allFit;
   if(shareWeb){
    const attach=$('#print-web-attach'),copy=$('#dialog-action-5');
    attach.textContent=(webService==='max'&&sendMAXWeb?'Отправить фото в ':'Прикрепить фото в ')+messengers[webService];

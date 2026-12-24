@@ -378,6 +378,19 @@ function showAbsence(){
  }}]);
  const kind=$('#absence-kind'),searchBox=$('#absence-search');
  const picker=$('#absence-picker'),toggle=$('#absence-picker-toggle');
+ // Older Android System WebView releases have no Popover API.
+ const nativePopover=typeof picker.showPopover==='function';
+ const pickerOpen=()=>nativePopover?picker.matches(':popover-open'):!picker.hidden;
+ function closePicker(){
+  if(nativePopover)picker.hidePopover();
+  else picker.hidden=true;
+ }
+ if(!nativePopover){
+  picker.hidden=true;
+  picker.style.zIndex='10';
+  toggle.onclick=()=>{picker.hidden=!picker.hidden;updatePicker()};
+  picker.querySelector('[popovertargetaction=hide]').onclick=closePicker;
+ }
  const pages=$('#absence-pages'),previous=$('#absence-prev'),next=$('#absence-next');
  const listsByKind=Object.fromEntries(kinds.map(key=>[key,$(`[data-absence-choices="${key}"]`)]));
  let page=0;
@@ -389,7 +402,7 @@ function showAbsence(){
   toggle.title=names.join(', ');
  }
  function updatePicker(){
-  if(!picker.matches(':popover-open'))return;
+  if(!pickerOpen())return;
   const teacherList=kind.value==='teachers',list=listsByKind[kind.value];
   const width=Math.min(teacherList?960:460,innerWidth-24);
   const columns=Math.max(1,Math.floor((width-26)/(teacherList?220:72)));
@@ -414,7 +427,7 @@ function showAbsence(){
   picker.style.top=Math.max(12,top)+'px';
  }
  kind.onchange=()=>{
-  picker.hidePopover();
+  closePicker();
   searchBox.value='';page=0;
   for(const key of kinds)listsByKind[key].hidden=key!==kind.value;
   picker.setAttribute('aria-label',targets[kind.value].label);
@@ -428,7 +441,7 @@ function showAbsence(){
  next.onclick=()=>{page++;updatePicker()};
  window.addEventListener('resize',updatePicker);
  $('#dialog').addEventListener('close',()=>{
-  if(picker.matches(':popover-open'))picker.hidePopover();
+  if(pickerOpen())closePicker();
   window.removeEventListener('resize',updatePicker);
  },{once:true});
  updateSelection();
@@ -440,10 +453,10 @@ showRebuild=function(){
   <div class="optimizer-options">
    <label class="checkbox-line"><input id="opt-related" type="checkbox" checked>Учитывать преподавателей смежных предметов</label>
    <label class="checkbox-line"><input id="opt-cancel" type="checkbox">Отменять без замены, если подходящего учителя нет</label>
-   <label class="checkbox-line"><input id="opt-compact" type="checkbox" checked>Уплотнить день: перенести поздние уроки в окна</label>
+   <label class="checkbox-line"><input id="opt-compact" type="checkbox" checked>Уплотнить день с помощью одного или нескольких переносов</label>
    <label class="checkbox-line"><input id="opt-pull" type="checkbox">При необходимости брать последний урок следующих дней этой недели</label>
   </div>
-  <p class="hint">Сначала проверяются свободные преподаватели этого предмета, затем смежного. В расчёт входят автоматически снятые из-за отсутствия уроки. Карточки, убранные вручную в резерв или корзину, пропускаются.</p>
+  <p class="hint">Сначала проверяются свободные преподаватели этого предмета, затем смежного. В расчёт входят автоматически снятые из-за отсутствия уроки. Ручные переносы и замены остаются на месте. Карточки из резерва и корзины пропускаются.</p>
   <p id="optimizer-status" role="status" hidden></p>`,[
   {text:'Рассчитать предложения',class:'primary',action:start},
   {text:'Отменить расчёт',action:()=>modal.close()}
@@ -504,11 +517,21 @@ function previewPatches(title,patches,unresolved,issues=null,gaps=[]){
   patches=E.resolvePatches(work,patches);
   issues=E.newIssues(work,patches);
  }
- const openWindows=gaps.length?`<h3>Оставшиеся окна в расписании классов</h3><ul>${gaps.map(({classId,slots})=>
+ const source=db,mark=stateMark();
+ const apply=()=>{
+  if(source!==db||stateMark()!==mark){
+   $('#dialog').close();
+   message('Расписание изменилось после расчёта. Рассчитайте предложения заново.');
+   return;
+  }
+  $('#dialog').close();
+  applyPatches(title,patches);
+ };
+ const openWindows=gaps.length?`<h3>Оставшиеся окна в расписании классов (${gaps.reduce((n,row)=>n+row.slots.length,0)})</h3><ul>${gaps.map(({classId,slots})=>
   `<li>${h(lookup('classes',classId)?.name||'—')} · уроки ${slots.join(', ')}</li>`).join('')}</ul>`:'';
  const priorStatus=lesson=>lesson.suspended?'<br><small>Снят автоматически из-за отсутствия</small>':
   lesson.parked?'<br><small>Убран в резерв</small>':'';
- dialog(title,`<div class="plan-totals"><span><strong>${patches.filter(p=>p.before.teacherId!==p.after.teacherId).length}</strong> замен</span><span><strong>${patches.filter(p=>!p.before.cancelled&&p.after.cancelled).length}</strong> отмен</span><span><strong>${patches.filter(p=>p.before.slot!==p.after.slot||p.before.date!==p.after.date).length}</strong> переносов</span><span><strong>${unresolved.length}</strong> не решено</span></div>${patches.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Класс · предмет</th><th>Было</th><th>Будет</th></tr></thead><tbody>${patches.map(p=>`<tr><td>${h(lookup('classes',p.before.classId)?.name)} · ${h(subjectName(p.before))}<small>${h(p.before.groupName||'')}</small></td><td>${fmt(p.before.date)} · ${p.before.slot}<br>${h(short(teacherName(p.before.teacherId)))}${priorStatus(p.before)}</td><td>${p.after.cancelled?'<strong>Отменить без замены</strong>':`${fmt(p.after.date)} · ${p.after.slot}<br>${h(short(teacherName(p.after.teacherId)))}`}</td></tr>`).join('')}</tbody></table></div>`:'<p>Изменений не предложено.</p>'}${unresolved.length?`<h3>Требуют ручного решения</h3><ul>${unresolved.map(l=>`<li>${h(lookup('classes',l.classId)?.name)} · ${l.slot} · ${h(subjectName(l))}: ${h(l.reason)}</li>`).join('')}</ul>`:''}${openWindows}${issues.length?`<p class="error">Применение заблокировано: ${h([...new Set(issues.map(x=>x.kind))].join('; '))}</p>`:'<p class="hint">Новых пересечений учителей, кабинетов или подгрупп не обнаружено. Ранее существовавшие замечания не исправляются автоматически.</p>'}`,[{text:'Не применять',action:()=>$('#dialog').close()},...(patches.length&&!issues.length?[{text:'Применить '+patches.length+' изменений',class:'primary',action:()=>{$('#dialog').close();applyPatches(title,patches)}}]:[])]);
+ dialog(title,`<div class="plan-totals"><span><strong>${patches.filter(p=>p.before.teacherId!==p.after.teacherId).length}</strong> замен</span><span><strong>${patches.filter(p=>!p.before.cancelled&&p.after.cancelled).length}</strong> отмен</span><span><strong>${patches.filter(p=>p.before.slot!==p.after.slot||p.before.date!==p.after.date).length}</strong> переносов</span><span><strong>${unresolved.length}</strong> не решено</span></div>${gaps.length?'<p class="hint">Остались окна у классов. Их список под таблицей.</p>':''}${patches.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Класс · предмет</th><th>Было</th><th>Будет</th></tr></thead><tbody>${patches.map(p=>`<tr><td>${h(lookup('classes',p.before.classId)?.name)} · ${h(subjectName(p.before))}<small>${h(p.before.groupName||'')}</small></td><td>${fmt(p.before.date)} · ${p.before.slot}<br>${h(short(teacherName(p.before.teacherId)))}${priorStatus(p.before)}</td><td>${p.after.cancelled?'<strong>Отменить без замены</strong>':`${fmt(p.after.date)} · ${p.after.slot}<br>${h(short(teacherName(p.after.teacherId)))}`}</td></tr>`).join('')}</tbody></table></div>`:'<p>Изменений не предложено.</p>'}${unresolved.length?`<h3>Требуют ручного решения</h3><ul>${unresolved.map(l=>`<li>${h(lookup('classes',l.classId)?.name)} · ${l.slot} · ${h(subjectName(l))}: ${h(l.reason)}</li>`).join('')}</ul>`:''}${openWindows}${issues.length?`<p class="error">Применение заблокировано: ${h([...new Set(issues.map(x=>x.kind))].join('; '))}</p>`:'<p class="hint">Новых пересечений учителей, кабинетов или подгрупп не обнаружено. Ранее существовавшие замечания не исправляются автоматически.</p>'}`,[{text:'Не применять',action:()=>$('#dialog').close()},...(patches.length&&!issues.length?[{text:'Применить '+patches.length+' изменений',class:'primary',action:apply}]:[])]);
 }
 function monthRows(m){
  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(m))return [];
