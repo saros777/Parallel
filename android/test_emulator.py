@@ -35,6 +35,17 @@ def fixture(path):
         lessons=[], calendar=[], periods=[], calls=[], groups=[], extraLessons=[],
         absences=[], overrides={}, history=[], preferences={"studioSuspensions": True},
         baseSchedule=dict(week="2026-12-21", lessons=LESSONS))
+    state["preferences"]["studioViewState"] = dict(
+        period="weeks", axis="classes", date="2026-12-21")
+    state["absences"] = [dict(id="a1", teacherId="t1", startDate="2026-12-21",
+                              endDate="2026-12-21", startSlot=1, endSlot=1, reason="Больничный")]
+    # t2 is qualified but unavailable at slot 1, t3 is free.
+    for number, slots in ((2, [2]), (3, [1])):
+        teacher = f"t{number}"
+        state["teachers"].append(dict(id=teacher, name=f"Учитель {number}",
+                                      availability={"1": slots}, maxDailyLessons=1))
+        state["courses"].append(dict(state["courses"][0], id=f"course{number}",
+                                     teacherId=teacher, weeklyCount=1, weeklyHours=1))
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", json.dumps(MANIFEST))
         archive.writestr("state.json", json.dumps(state, ensure_ascii=False))
@@ -50,6 +61,13 @@ def verify(path):
     if (state["meta"]["projectName"] != "Test" + TAG or state["classes"][0]["name"] != "3а"
             or [{k: row.get(k) for k in LESSONS[0]} for row in lessons] != LESSONS):
         raise ValueError("Project, class or base lessons changed during round trip")
+    edits = state["overrides"]
+    first, third = edits["l1@2026-12-21"], edits["l3@2026-12-21"]
+    if (len(edits) != 2 or len(state["absences"]) != 1
+            or (first["slot"], first["teacherId"], first["substitutedTeacherId"]) != (1, "t3", "t1")
+            or (third["slot"], third["teacherId"]) != (2, "t1")
+            or any(row.get("cancelled") or row.get("suspended") for row in edits.values())):
+        raise ValueError("Expected the free substitute at slot 1 and a move from slot 3 to slot 2")
 
 
 def adb(*args):
@@ -143,6 +161,18 @@ def save(folder, prefix):
     raise RuntimeError(f"No complete archive at {DOWNLOAD}{name}")
 
 
+def recalculate(first_run):
+    tap(wait_for("Пересчитать день", "Пересчёт"))
+    tap(wait_for("Рассчитать предложения"))
+    if first_run:
+        tap(wait_for("Применить 2 изменений", "Применить 2 изменения"))
+        print("Applied two proposed changes", flush=True)
+    else:
+        wait_for("Изменений не предложено.")
+        tap(wait_for("Не применять"))
+        print("No changes proposed after recovery", flush=True)
+
+
 def run(folder):
     emulator = any(shell("getprop", key) == "1" for key in ("ro.boot.qemu", "ro.kernel.qemu"))
     if not emulator or shell("getprop", "ro.build.version.sdk") != "34":
@@ -158,12 +188,14 @@ def run(folder):
     if find(screen(), SOURCE) is None:
         downloads()
     tap(wait_for(SOURCE))
+    recalculate(True)
     save(folder, "out")
     print("Checking recovery after force-stop", flush=True)
     shell("am", "force-stop", APP)
     shell("am", "start", "-W", "-n", APP + "/.MainActivity")
+    recalculate(False)
     save(folder, "restored")
-    print("PASS — SAF open, export and recovery preserved both lessons")
+    print("PASS — SAF open, replacement, move, export, recovery and repeat calculation")
 
 
 if __name__ == "__main__":

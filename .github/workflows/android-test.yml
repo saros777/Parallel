@@ -61,7 +61,7 @@ jobs:
           python3 - "$RUNNER_TEMP/test.apk" <<'PY'
           import hashlib, sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as f:
-              for prefix in ('assets/', 'classes', 'AndroidManifest', 'resources.arsc'):
+              for prefix in ('assets/', 'classes', 'AndroidManifest', 'resources.arsc', 'res/'):
                   content = b''.join(f.read(n) for n in sorted(f.namelist()) if n.startswith(prefix))
                   print(prefix, hashlib.sha256(content).hexdigest())
           PY
