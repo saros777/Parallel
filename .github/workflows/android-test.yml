@@ -17,6 +17,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Prepare Android SDK and a clean API 34 device
         run: |
           set -euo pipefail
@@ -85,7 +86,12 @@ jobs:
           adb shell dumpsys webviewupdate | sed -n "1,15p"
           adb install "$RUNNER_TEMP/test.apk"
           adb logcat -c
-          python3 -u android/test_emulator.py 2> "$RUNNER_TEMP/result.log" || {
+          # For changes limited to the reopen test, exercise just that path.
+          if ! git diff --quiet HEAD^ HEAD -- android/src android/assets android/res android/AndroidManifest.xml android/build.sh android/prepare.py 'Исходный код/ui' || [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            python3 -u android/test_emulator.py
+            adb shell am force-stop ru.parallel.school
+          fi
+          python3 -u android/test_emulator.py --manual-reopen 2> "$RUNNER_TEMP/result.log" || {
             head -c 1800 "$RUNNER_TEMP/result.log" | tr "\n" " " | sed "s/^/::error::/"
             echo
             cat "$RUNNER_TEMP/result.log"

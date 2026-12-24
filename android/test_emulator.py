@@ -51,7 +51,7 @@ def fixture(path):
         archive.writestr("state.json", json.dumps(state, ensure_ascii=False))
 
 
-def verify(path):
+def verify(path, expected_slot=2):
     with zipfile.ZipFile(path) as archive:
         if sorted(archive.namelist()) != ["manifest.json", "state.json"] or json.loads(
                 archive.read("manifest.json")) != MANIFEST:
@@ -65,9 +65,10 @@ def verify(path):
     first, third = edits["l1@2026-12-21"], edits["l3@2026-12-21"]
     if (len(edits) != 2 or len(state["absences"]) != 1
             or (first["slot"], first["teacherId"], first["substitutedTeacherId"]) != (1, "t3", "t1")
-            or (third["slot"], third["teacherId"]) != (2, "t1")
+            or (third["slot"], third["teacherId"]) != (expected_slot, "t1")
             or any(row.get("cancelled") or row.get("suspended") for row in edits.values())):
-        raise ValueError("Expected the free substitute at slot 1 and a move from slot 3 to slot 2")
+        raise ValueError(f"Expected the free substitute at slot 1 and a move from slot 3 to slot {expected_slot}: {edits}")
+    return state
 
 
 def adb(*args):
@@ -136,7 +137,7 @@ def downloads():
     tap(wait_for("Downloads"))
 
 
-def save(folder, prefix):
+def save(folder, prefix, expected_slot=2):
     name = prefix + TAG + ".parallel"
     print(f"Saving {name} through DocumentsUI", flush=True)
     action("S", "Сохранить", "Сохранить файл")
@@ -155,8 +156,7 @@ def save(folder, prefix):
         if name in shell("ls", DOWNLOAD).splitlines():
             adb("pull", DOWNLOAD + name, folder / name)
             if zipfile.is_zipfile(folder / name):
-                verify(folder / name)
-                return
+                return verify(folder / name, expected_slot)
         time.sleep(.4)
     raise RuntimeError(f"No complete archive at {DOWNLOAD}{name}")
 
@@ -171,6 +171,57 @@ def recalculate(first_run):
         wait_for("Изменений не предложено.")
         tap(wait_for("Не применять"))
         print("No changes proposed after recovery", flush=True)
+
+
+def move_by_touch(source, destination):
+    # Locate the row and period headers in the accessible WebView table.
+    wait_for("Пересчёт", "Пересчитать день")
+    nodes = screen()
+
+    def center(label):
+        node = find(nodes, label)
+        if node is None:
+            raise RuntimeError(f"No visible timetable header {label}")
+        x, y, right, bottom = map(int, re.findall(r"-?\d+", node.get("bounds")))
+        return (x + right) // 2, (y + bottom) // 2
+
+    left, row = center("3а")
+    start, top = center(str(source))
+    end, _ = center(str(destination))
+    if not left < min(start, end) or top >= row:
+        raise RuntimeError(f"Bad cell bounds {left} {row} {start} {top} {end}")
+    print(f"Moving lesson {source} to {destination} by touch")
+    shell("input", "tap", start, row)
+    time.sleep(.6)
+    shell("input", "tap", end, row)
+    time.sleep(.6)
+
+
+def manual_and_reopen(folder):
+    # A manually introduced gap must not be silently closed by the optimizer.
+    move_by_touch(3, 4)
+    tap(wait_for("Пересчитать день", "Пересчёт"))
+    tap(wait_for("Рассчитать предложения"))
+    tap(wait_for("Применить 1 изменений", "Применить 1 изменение"))
+    saved = save(folder, "manual", 4)
+    print("Verified manual fourth period and one automatic replacement in exported file")
+    # Open the original again first so the file read cannot pass via in-memory state.
+    for name in (SOURCE, "manual" + TAG + ".parallel"):
+        action("O", "Открыть", "Открыть файл")
+        if find(screen(), "Продолжить без сохранения") is not None:
+            tap(wait_for("Продолжить без сохранения"))
+        wait_for(name, "Show roots", "Open navigation drawer", "Downloads")
+        if find(screen(), name) is None:
+            downloads()
+        tap(wait_for(name))
+        wait_for("Пересчитать день", "Пересчёт")
+        print("Opened", name)
+    recalculate(False)
+    loaded = save(folder, "reopened", 4)
+    for key in ("overrides", "absences", "history", "baseSchedule"):
+        if loaded[key] != saved[key]:
+            raise ValueError(f"Reopening saved .parallel changed {key}")
+    print("PASS — touch edit, apply, explicit SAF reopen, zero repeat proposals, identical saved state")
 
 
 def run(folder):
@@ -188,6 +239,8 @@ def run(folder):
     if find(screen(), SOURCE) is None:
         downloads()
     tap(wait_for(SOURCE))
+    if "--manual-reopen" in sys.argv:
+        return manual_and_reopen(folder)
     recalculate(True)
     save(folder, "out")
     print("Checking recovery after force-stop", flush=True)
