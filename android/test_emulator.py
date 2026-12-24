@@ -62,11 +62,13 @@ def verify(path, expected_slot=2):
             or [{k: row.get(k) for k in LESSONS[0]} for row in lessons] != LESSONS):
         raise ValueError("Project, class or base lessons changed during round trip")
     edits = state["overrides"]
-    first, third = edits["l1@2026-12-21"], edits["l3@2026-12-21"]
+    # A manual move saves only the differing fields. Resolve the dated overrides
+    # against the verified template before inspecting unchanged teacher IDs.
+    first, third = [{**row, **edits[row["id"] + "@2026-12-21"]} for row in lessons]
     if (len(edits) != 2 or len(state["absences"]) != 1
             or (first["slot"], first["teacherId"], first["substitutedTeacherId"]) != (1, "t3", "t1")
             or (third["slot"], third["teacherId"]) != (expected_slot, "t1")
-            or any(row.get("cancelled") or row.get("suspended") for row in edits.values())):
+            or any(row.get("cancelled") or row.get("parked") or row.get("suspended") for row in (first, third))):
         raise ValueError(f"Expected the free substitute at slot 1 and a move from slot 3 to slot {expected_slot}: {edits}")
     return state
 
@@ -205,6 +207,7 @@ def manual_and_reopen(folder):
     tap(wait_for("Применить 1 изменений", "Применить 1 изменение"))
     saved = save(folder, "manual", 4)
     print("Verified manual fourth period and one automatic replacement in exported file")
+    wait_for("Открыть")
     # Open the original again first so the file read cannot pass via in-memory state.
     for name in (SOURCE, "manual" + TAG + ".parallel"):
         action("O", "Открыть", "Открыть файл")
@@ -258,7 +261,7 @@ if __name__ == "__main__":
     except Exception as error:
         print(f"FAIL — {error}", file=sys.stderr)
         try:
-            print("Visible:", [s for n in screen() for s in labels(n) if s][:80], file=sys.stderr)
+            print("Visible:", [s for n in screen() for s in labels(n) if s][-80:], file=sys.stderr)
             print(adb("logcat", "-d", "-t", "80", "AndroidRuntime:E", "chromium:I", "*:S"),
                   file=sys.stderr)
         except Exception as detail:
