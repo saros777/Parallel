@@ -211,8 +211,10 @@ def manual_and_reopen(folder):
     # Open the original again first so the file read cannot pass via in-memory state.
     for name in (SOURCE, "manual" + TAG + ".parallel"):
         action("O", "Открыть", "Открыть файл")
-        if find(screen(), "Продолжить без сохранения") is not None:
-            tap(wait_for("Продолжить без сохранения"))
+        confirm = "Продолжить без сохранения"
+        target = wait_for(name, "Show roots", "Open navigation drawer", "Downloads", confirm)
+        if confirm in labels(target):
+            tap(target)
         wait_for(name, "Show roots", "Open navigation drawer", "Downloads")
         if find(screen(), name) is None:
             downloads()

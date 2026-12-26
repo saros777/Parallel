@@ -89,7 +89,7 @@ jobs:
           # For changes limited to the reopen test, exercise just that path.
           if ! git diff --quiet HEAD^ HEAD -- android/src android/assets android/res android/AndroidManifest.xml android/build.sh android/prepare.py 'Исходный код/ui' || [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             python3 -u android/test_emulator.py
-            adb shell am force-stop ru.parallel.school
+            adb shell pm clear ru.parallel.school
           fi
           python3 -u android/test_emulator.py --manual-reopen 2> "$RUNNER_TEMP/result.log" || {
             head -c 1800 "$RUNNER_TEMP/result.log" | tr "\n" " " | sed "s/^/::error::/"
