@@ -38,8 +38,25 @@ async function showYandexDisk(){
     <button id="yandex-settings">Открыть Яндекс OAuth</button>
     <label class="field">Client Secret, если требуется вашей регистрацией<input id="yandex-secret" type="password" maxlength="128" autocomplete="off" spellcheck="false"></label>
    </details>`}
+   ${native.CheckYandexNetwork?'<button id="yandex-network">Проверить связь</button>':''}
    <p id="yandex-status" role="status">${h(pending?'Завершите вход в браузере.':connection.error||'')}</p>
    </div>`,[close,...connected?[]:[{text:pending?'Отменить вход':'Войти через Яндекс ID',class:'primary',action:loginAction}]]);
+  const probe=$('#yandex-network');
+  if(probe)probe.onclick=async()=>{
+   probe.disabled=true;
+   const output=$('#yandex-status');
+   output.textContent='Проверяю доступ к Яндексу…';
+   try{
+    const results=await native.CheckYandexNetwork();
+    if(probe.isConnected)output.replaceChildren(...results.map(({service,issue})=>{
+     const line=document.createElement('span');
+     line.style.display='block';
+     line.textContent=service+' — '+(issue||'связь есть');
+     return line;
+    }));
+   }catch(error){if(probe.isConnected)fail(error)}
+   finally{if(probe.isConnected)probe.disabled=false}
+  };
   if(connected){
    const project=$('#yandex-project'),version=$('#yandex-version');
    project.onchange=()=>loadVersions(project.value);

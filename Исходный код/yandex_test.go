@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -399,5 +400,63 @@ func TestYandexSimultaneousSavesKeepBothVersions(t *testing.T) {
 	}
 	if _, _, err = disk.save(t.Context(), "School", tips[0].File, []byte("stale")); err != errYandexNewVersion {
 		t.Fatal("conflicting branches should require a separate cloud project", err)
+	}
+}
+
+func TestYandexUsesDestinationProxyAndBypass(t *testing.T) {
+	policy := yandexProxySettings{
+		server: "http=old-proxy.example:8080;https=school-proxy.example:3128",
+		bypass: "localhost;*.internal.example;<local>",
+	}
+	for _, tt := range []struct{ address, expected string }{
+		{"https://oauth.yandex.ru/token", "http://school-proxy.example:3128"},
+		{"http://oauth.yandex.ru", "http://old-proxy.example:8080"},
+		{"https://class.internal.example", ""},
+		{"https://localhost:42179", ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tt.address, nil)
+		picked, err := policy.proxy(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if picked == nil && tt.expected == "" {
+			continue
+		}
+		if picked == nil || picked.String() != tt.expected {
+			t.Fatalf("%s: got %v, want %q", tt.address, picked, tt.expected)
+		}
+	}
+}
+
+func TestYandexConnectivityMessages(t *testing.T) {
+	dnsError := &net.DNSError{Err: "temporary error", Name: "PRIVATE_PROXY_NAME"}
+	for _, tc := range []struct {
+		route string
+		error error
+		want  string
+	}{
+		{yandexTokenURL, dnsError, "DNS"},
+		{yandexProfileURL, context.DeadlineExceeded, "время ожидания"},
+		{"https://storage.disk.yandex.net/?signature=private_token", fmt.Errorf("proxy failure: private_token"), "сервер передачи файлов"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.route, nil)
+		err := yandexNetworkError(req, tc.error)
+		if !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "private_token") || strings.Contains(err.Error(), "PRIVATE_PROXY_NAME") {
+			t.Fatal(err)
+		}
+	}
+	bridge := DesktopBridge{}
+	bridge.yandex.client = &http.Client{Transport: yandexTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Header.Get("Authorization") != "" {
+			t.Error("Network check supplied credentials")
+		}
+		if req.URL.Host == "login.yandex.ru" {
+			return nil, dnsError
+		}
+		return cloudTestResponse(401, nil)
+	})}
+	results := bridge.CheckYandexNetwork()
+	if len(results) != 3 || results[0].Issue != "" || !strings.Contains(results[1].Issue, "login.yandex.ru") || results[2].Issue != "" {
+		t.Fatalf("Unexpected probe: %+v", results)
 	}
 }

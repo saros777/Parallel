@@ -52,7 +52,7 @@ func (s yandexHTTPError) Error() string {
 func yandexResponse(client *http.Client, req *http.Request) (*http.Response, error) {
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errors.New("Не удалось связаться с Яндексом. Проверьте подключение к сети")
+		return nil, yandexNetworkError(req, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		resp.Body.Close()

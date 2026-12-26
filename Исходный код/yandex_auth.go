@@ -70,8 +70,11 @@ func randomYandexValue(n int) (string, error) {
 }
 
 func yandexHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = yandexProxy
 	return &http.Client{
-		Timeout: 45 * time.Second,
+		Transport: transport,
+		Timeout:   45 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -254,7 +257,7 @@ func (b *DesktopBridge) finishYandexLogin(ctx context.Context, job *yandexLogin,
 		} else {
 			form := url.Values{"grant_type": {"authorization_code"}, "code": {callback.code}, "code_verifier": {verifier}, "redirect_uri": {yandexRedirectURI}}
 			if err := exchangeYandexToken(ctx, client, &account, form); err != nil {
-				waitErr = err.Error()
+				waitErr = "Получение токена Яндекс ID. " + err.Error()
 			} else if err := fetchYandexProfile(ctx, client, &account); err != nil {
 				waitErr = err.Error()
 			} else {
@@ -325,8 +328,14 @@ func fetchYandexProfile(ctx context.Context, client *http.Client, account *yande
 	}
 	req.Header.Set("Authorization", "OAuth "+account.AccessToken)
 	var profile struct{ ID, Login string }
-	if err = yandexJSON(client, req, &profile); err != nil || profile.ID == "" {
-		return errors.New("Не удалось проверить аккаунт Яндекса. Проверьте разрешение «Доступ к логину»")
+	if err = yandexJSON(client, req, &profile); err != nil {
+		if status, ok := err.(yandexHTTPError); ok && (status == 401 || status == 403) {
+			return errors.New("Не удалось проверить аккаунт Яндекса. Проверьте разрешение «Доступ к логину»")
+		}
+		return fmt.Errorf("Проверка аккаунта Яндекса. %w", err)
+	}
+	if profile.ID == "" {
+		return errors.New("Яндекс ID не вернул идентификатор аккаунта")
 	}
 	account.OwnerID, account.Login = profile.ID, profile.Login
 	return nil
