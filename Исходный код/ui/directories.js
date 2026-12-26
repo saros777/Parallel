@@ -44,6 +44,10 @@ renderDirectory=function(){
 function deleteDirectory(kind,id){
  const row=lookup(kind,id);
  if(!row)return;
+ if(kind==='groups'&&db.groups.some(g=>g.memberGroupIds?.includes(id))){
+  message('Подгруппа используется в объединении. Сначала измените назначение объединённой группы.');
+  return;
+ }
  const effect={
   classes:'Будут удалены уроки, подгруппы, нагрузка и отметки об отсутствии этого класса.',
   subjects:'Будут удалены уроки и нагрузка по этому предмету. Правило кабинета предмета будет снято.',
@@ -81,7 +85,7 @@ function editDirectory(kind,id=null,initial={},back=null){
  const val=k=>$('#dir-'+k).value.trim(),policy=settings.roomPolicy||{},roomRule=policy.teacherRules?.[old.id]||{mode:'preferred',rooms:policy.teacherRooms?.[old.id]?[policy.teacherRooms[old.id]]:[],forbidden:[]},roomNumbers=ids=>(ids||[]).map(x=>PrintTools.roomNumber(roomName(x))).filter(Boolean).join(', ');let body='',selectedTeacherRule=null;
  const previousClassRoom=old.homeRoomId||policy.classRooms?.[old.id]?.[0]||null;
  if(kind==='classes')body=dirInput('name','Название класса',old.name)+dirInput('count','Количество учеников',old.pupilCount??old.sourcePupilCount??0,'number','min="0" max="100"')+dirSelect('head','Классный руководитель',db.teachers,old.classHeadId||db.teachers.find(t=>t.name===old.classHeadName)?.id,'Не назначен')+dirSelect('room','Закреплённый кабинет',db.rooms,previousClassRoom,'Не закреплён');
- if(kind==='groups')body=dirSelect('class','Класс',db.classes,old.classId)+dirInput('name','Название подгруппы / профиля',old.name)+dirInput('short','Краткое название',old.shortName)+dirSelect('subject','Предмет деления',db.subjects,old.subjectId)+dirInput('level','Уровень',old.level||'Базовый');
+ if(kind==='groups')body=dirSelect('class','Класс',db.classes,old.classId)+dirInput('name','Название подгруппы / профиля',old.name)+dirInput('short','Краткое название',old.shortName)+dirSelect('subject','Предмет деления',db.subjects,old.subjectId,'Для любого предмета')+dirInput('level','Уровень',old.level||'Базовый');
  if(kind==='teachers')body=dirInput('name','ФИО',old.name)+dirInput('short','Фамилия и инициалы',old.shortName||short(old.name||''))+dirInput('color','Цвет карточек',old.color||'#91b4dd','color')+dirInput('slots','Разрешённые уроки (например, 3-5 или 1, 3, 5)',old.allowedSlots?.join(', ')||'1-8')+`<div class="full"><p>Рабочие дни</p><div class="week-days">${[1,2,3,4,5,6,0].map(d=>`<label><input type="checkbox" data-work-day="${d}" ${(old.workDays||[1,2,3,4,5]).includes(d)?'checked':''}>${days[d]}</label>`).join('')}</div></div><label>Правило кабинета<select id="dir-room-mode"><option value="preferred" ${roomRule.mode!=='fixed'?'selected':''}>Приоритетный порядок</option><option value="fixed" ${roomRule.mode==='fixed'?'selected':''}>Строго один кабинет</option></select></label>${dirInput('room-priority','Кабинеты по приоритету',roomNumbers(roomRule.rooms),'text','placeholder="Например: 2, 3, 15"')}${dirInput('room-forbidden','Запрещённые кабинеты',roomNumbers(roomRule.forbidden),'text','placeholder="Например: 8, 9"')}<p class="hint full">Пустые поля необязательны. Приоритет задаётся слева направо. Автоподбор старается не переводить учителя между кабинетами в течение дня.</p>`;
  if(kind==='rooms'){
   const {number,title}=ProjectModel.roomDetails(old);
@@ -104,7 +108,7 @@ function editDirectory(kind,id=null,initial={},back=null){
     if(next.number&&next.number!==ProjectModel.roomDetails(old).number&&db.rooms.some(r=>r.id!==old.id&&ProjectModel.roomDetails(r).number.toLowerCase()===next.number.toLowerCase()))throw Error('Кабинет с таким номером уже существует');
    }
    if(!next.name)throw Error('Укажите название / ФИО');
-   if(db[kind].some(x=>x.id!==old.id&&x.name.toLowerCase()===next.name.toLowerCase()&&(kind!=='groups'||x.classId===val('class'))))throw Error('Такая запись уже существует');
+   if(kind!=='groups'&&db[kind].some(x=>x.id!==old.id&&x.name.toLowerCase()===next.name.toLowerCase()))throw Error('Такая запись уже существует');
    let exclusiveRoom=false,subjectRoomRule=null;
    if(kind==='classes'){
     const n=+val('count'),homeRoomId=val('room')||null,locks=policy.classLocks||{};
@@ -115,8 +119,16 @@ function editDirectory(kind,id=null,initial={},back=null){
     Object.assign(next,{pupilCount:n,sourcePupilCount:n,grade:parseInt(next.name)||1,classHeadId:val('head')||null,classHeadName:lookup('teachers',val('head'))?.name||'',homeRoomId});
    }
    if(kind==='groups'){
-    if(!lookup('classes',val('class'))||!lookup('subjects',val('subject')))throw Error('Выберите класс и предмет деления');
-    Object.assign(next,{classId:val('class'),subjectId:val('subject'),level:val('level'),shortName:val('short')});
+    if(!lookup('classes',val('class'))||val('subject')&&!lookup('subjects',val('subject')))throw Error('Выберите класс и проверьте предмет деления');
+    const classId=val('class'),subjectId=val('subject')||null;
+    const title=name=>name.trim().toLocaleLowerCase('ru').replace(/\s+/g,' ');
+    const same=old.classId===classId&&(old.subjectId||null)===subjectId&&title(old.name||'')===title(next.name);
+    if(!same&&db.groups.some(g=>g.id!==old.id&&g.classId===classId&&(g.subjectId||null)===subjectId&&title(g.name)===title(next.name)))
+     throw Error('Такая подгруппа уже есть для этого класса и предмета. Выберите её в карточке урока.');
+    if((old.classId!==classId||(old.subjectId||null)!==subjectId)&&
+     (old.memberGroupIds?.length||db.groups.some(g=>g.memberGroupIds?.includes(old.id))))
+     throw Error('Эта группа участвует в объединении. Для другого класса или предмета создайте новую группу.');
+    Object.assign(next,{classId,subjectId,level:val('level'),shortName:val('short')});
    }
    if(kind==='teachers'){
     const slots=new Set();for(const part of val('slots').split(/[,;\s]+/).filter(Boolean)){const m=part.match(/^(\d+)(?:-(\d+))?$/);if(!m)throw Error('Уроки: используйте номера или диапазон 3-5');const a=+m[1],b=+(m[2]||m[1]);if(a<1||b>20||b<a)throw Error('Номера уроков от 1 до 20');for(let n=a;n<=b;n++)slots.add(n)}

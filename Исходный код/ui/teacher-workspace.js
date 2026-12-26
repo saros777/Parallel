@@ -121,14 +121,63 @@ editDirectory=function(kind,id=null,initial={},back=null){
 editCourse=function(id,teacherId,draft=null){
  const old={...(id?db.courses.find(c=>c.id===id):{id:'course-'+crypto.randomUUID(),teacherId:teacherId||null,classId:db.classes[0]?.id,subjectId:db.subjects[0]?.id,weeklyCount:1,weeklyHours:1,length:1}),...draft};if(!old)return;
  const placed=SM.template(db).filter(l=>l.courseId===old.id&&!l.cancelled&&!l.parked).length;
- dialog(id?'Редактировать урок':'Новый урок',`<div class="directory-form"><label>Учитель<select id="course-teacher">${options(db.teachers,old.teacherId,'Не назначен')}</select></label><label>Предмет<select id="course-subject">${options(db.subjects,old.subjectId)}</select></label><label>Занятий в неделю<input id="course-count" type="number" min="0.5" step="0.5" max="40" value="${ProjectModel.courseCount(old)||1}"></label><label>Длительность занятия (уроков подряд)<input id="course-length" type="number" min="1" max="8" value="${old.length||1}"></label><label>Класс<select id="course-class">${options(db.classes,old.classId)}</select></label><label>Подгруппа / профиль<select id="course-group"></select></label><label>Кабинет<select id="course-room">${options(db.rooms,old.roomId,'Автоматически')}</select></label><div class="inline-tools"><button id="course-new-group">Добавить подгруппу…</button></div></div><label id="course-phase-label" class="course-phase">Неделя чередования последнего занятия<select id="course-phase"><option value="0">I</option><option value="1">II</option></select></label><div class="course-totals" id="course-totals"><span id="course-count-summary"></span><span id="course-cycle-summary"></span></div>${placed?`<label class="checkbox-line"><input type="checkbox" id="course-return-reserve" ${old.returnToReserve?'checked':''}>Снять ${placed} размещённых часов в резерв перед изменением количества или длительности</label>`:''}<p class="hint">Например, 2 занятия длительностью 2 — это 4 учебных часа и две спарки. По умолчанию занятие для всего класса. Новые карточки появляются в нижней области расписания.</p><p id="course-error" class="error"></p><label class="checkbox-line" id="course-force-label" hidden><input type="checkbox" id="course-force">Сохранить с указанными пересечениями</label>`,[{text:'Назад',action:()=>$('#dialog').close()},{text:'Сохранить урок',class:'primary',action:()=>{try{
-  const next=read(),work=ProjectModel.workingCopy({...db,preferences:settings});ProjectModel.upsertCourse(work,next,{returnToReserve:next.returnToReserve});
+ dialog(id?'Редактировать урок':'Новый урок',`<div class="directory-form"><label>Учитель<select id="course-teacher">${options(db.teachers,old.teacherId,'Не назначен')}</select></label><label>Предмет<select id="course-subject">${options(db.subjects,old.subjectId)}</select></label><label>Занятий в неделю<input id="course-count" type="number" min="0.5" step="0.5" max="40" value="${ProjectModel.courseCount(old)||1}"></label><label>Длительность занятия (уроков подряд)<input id="course-length" type="number" min="1" max="8" value="${old.length||1}"></label><label>Класс<select id="course-class">${options(db.classes,old.classId)}</select></label><label>Кабинет<select id="course-room">${options(db.rooms,old.roomId,'Автоматически')}</select></label><fieldset id="course-group" class="course-audience full"><legend>Для кого урок</legend><div id="course-group-checks"></div></fieldset><div id="course-merge-wrap" class="full" hidden><label class="checkbox-line"><input type="checkbox" id="course-merge"> Объединить с отдельной строкой нагрузки</label><p id="course-merge-note" class="hint"></p></div></div><label id="course-phase-label" class="course-phase">Неделя чередования последнего занятия<select id="course-phase"><option value="0">I</option><option value="1">II</option></select></label><div class="course-totals" id="course-totals"><span id="course-count-summary"></span><span id="course-cycle-summary"></span></div>${placed?`<label class="checkbox-line"><input type="checkbox" id="course-return-reserve" ${old.returnToReserve?'checked':''}>Снять ${placed} размещённых часов в резерв перед изменением количества или длительности</label>`:''}<p class="hint">Например, 2 занятия длительностью 2 — это 4 учебных часа и две спарки. По умолчанию занятие для всего класса. Новые карточки появляются в нижней области расписания.</p><p id="course-error" class="error"></p><label class="checkbox-line" id="course-force-label" hidden><input type="checkbox" id="course-force">Сохранить с указанными пересечениями</label>`,[{text:'Назад',action:()=>$('#dialog').close()},{text:'Сохранить урок',class:'primary',action:()=>{try{
+  const selected=readGroups(),next=read(),work=ProjectModel.workingCopy({...db,preferences:settings});
+  const group=ProjectModel.combinedGroup(work,next.classId,next.subjectId,selected);
+  next.groupId=group?.id||null;
+  next.groupName=group?.name||null;
+  const merge=$('#course-merge').checked?mergeCandidate(next,selected):null;
+  if($('#course-merge').checked&&!merge)throw Error('Проверьте выбранные подгруппы и часы');
+  ProjectModel.upsertCourse(work,next,{returnToReserve:next.returnToReserve});
+  if(merge)ProjectModel.removeCourse(work,merge.id);
   const context=d=>({...d,basePreview:true,baseSchedule:null,lessons:SM.template(d),overrides:{},extraLessons:[]}),before=new Set(E.conflicts(context(db)).map(i=>i.kind+'|'+i.lessonIds.slice().sort().join('|'))),newIssues=E.conflicts(context(work)).filter(i=>!before.has(i.kind+'|'+i.lessonIds.slice().sort().join('|')));
   if(newIssues.length&&!$('#course-force').checked){$('#course-force-label').hidden=false;throw Error('Новые несоответствия: '+[...new Set(newIssues.map(i=>i.kind))].join('; ')+'. Измените назначение или подтвердите пересечения.')}
-  directoryTeacherId=next.teacherId;transact('Нагрузка: '+(lookup('subjects',next.subjectId)?.name||''),()=>{db.courses=work.courses;db.baseSchedule=work.baseSchedule;db.teacherSubjects=work.teacherSubjects;db.overrides=work.overrides});$('#dialog').close();
+  directoryTeacherId=next.teacherId;transact('Нагрузка: '+(lookup('subjects',next.subjectId)?.name||''),()=>{
+   db.groups=work.groups;db.courses=work.courses;db.baseSchedule=work.baseSchedule;db.teacherSubjects=work.teacherSubjects;
+   db.overrides=work.overrides;db.extraLessons=work.extraLessons;
+  });$('#dialog').close();
  }catch(e){$('#course-error').textContent=e.message}}}]);
- function read(){const group=db.groups.find(g=>g.id===$('#course-group').value);return {...old,teacherId:$('#course-teacher').value||null,subjectId:$('#course-subject').value,classId:$('#course-class').value,groupId:group?.id||null,groupName:group?.name||null,roomId:$('#course-room').value||null,weeklyCount:+$('#course-count').value,cyclePhase:+$('#course-phase').value,length:+$('#course-length').value,returnToReserve:!!$('#course-return-reserve')?.checked}}
- function fill(){const gs=db.groups.filter(g=>g.classId===$('#course-class').value&&(!g.subjectId||g.subjectId===$('#course-subject').value));$('#course-group').innerHTML=options(gs,old.groupId,'Весь класс')}
+ const readGroups=()=>$$('#course-group [data-course-member]:checked').map(box=>box.value);
+ function read(){
+  return {...old,teacherId:$('#course-teacher').value||null,subjectId:$('#course-subject').value,
+   classId:$('#course-class').value,roomId:$('#course-room').value||null,weeklyCount:+$('#course-count').value,
+   cyclePhase:+$('#course-phase').value,length:+$('#course-length').value,returnToReserve:!!$('#course-return-reserve')?.checked};
+ }
+ function mergeCandidate(next,selection){
+  if(!id||selection.length!==2||!selection.includes(old.groupId)||old.classId!==next.classId||
+   old.subjectId!==next.subjectId||old.teacherId!==next.teacherId)return null;
+  const other=selection.find(key=>key!==old.groupId);
+  const matches=db.courses.filter(c=>c.id!==id&&c.groupId===other&&c.teacherId===next.teacherId&&
+   c.subjectId===next.subjectId&&c.classId===next.classId&&ProjectModel.courseCount(c)===next.weeklyCount&&
+   (c.length||1)===next.length&&(Number.isInteger(next.weeklyCount)||(c.cyclePhase||0)===next.cyclePhase));
+  return matches.length===1?matches[0]:null;
+ }
+ function updateMerge(){
+  const match=mergeCandidate(read(),readGroups());
+  $('#course-merge-wrap').hidden=!match;
+  if(!match)$('#course-merge').checked=false;
+  const target=match&&lookup('groups',match.groupId)?.name;
+  $('#course-merge-note').textContent=target?'Строка «'+target+'» и её карточки будут сняты. Размещение редактируемой строки сохранится.':'';
+ }
+ function fill(initial=[]){
+  const classId=$('#course-class').value,subjectId=$('#course-subject').value;
+  const groups=ProjectModel.courseGroups(db,classId,subjectId);
+  const matched=groups.filter(g=>initial.includes(g.id));
+  const groupFields=groups.map(g=>`<label><input type="checkbox" data-course-member value="${h(g.id)}" ${matched.includes(g)?'checked':''}>${h(g.name)}</label>`).join('');
+  $('#course-group-checks').innerHTML=`<label><input type="checkbox" id="course-whole" ${matched.length?'':'checked'}>Весь класс</label>${groupFields}`;
+  $('#course-whole').onclick=()=>{
+   $$('#course-group [data-course-member]').forEach(box=>box.checked=false);
+   $('#course-whole').checked=true;
+   $('#course-merge').checked=false;
+   updateMerge();
+  };
+  $$('#course-group [data-course-member]').forEach(box=>box.onchange=()=>{
+   $('#course-whole').checked=!readGroups().length;
+   $('#course-merge').checked=false;
+   updateMerge();
+  });
+  updateMerge();
+ }
  function totals(){
   const count=$('#course-count').valueAsNumber,length=$('#course-length').valueAsNumber;
   const validCount=Number.isFinite(count)&&count>0;
@@ -137,7 +186,16 @@ editCourse=function(id,teacherId,draft=null){
   $('#course-count-summary').textContent=validCount&&Number.isFinite(length)&&length>0?
    `${count} × ${length} = ${count*length} ч/нед. · Карточек: ${Math.ceil(count)*length}`:'Часы и карточки · —';
   $('#course-cycle-summary').textContent=validCount?(alternating?'Последнее занятие — через неделю':'Занятия каждую неделю'):'';
+  updateMerge();
  }
- $('#course-phase').value=String(old.cyclePhase||0);$('#course-class').onchange=fill;$('#course-subject').onchange=fill;$('#course-count').oninput=totals;$('#course-length').oninput=totals;fill();totals();
- $('#course-new-group').onclick=()=>{const saved=read(),known=new Set(db.groups.map(g=>g.id));directoryEditTables('groups',null,{classId:saved.classId,subjectId:saved.subjectId},()=>{saved.groupId=db.groups.find(g=>!known.has(g.id)&&g.classId===saved.classId)?.id||saved.groupId;editCourse(id,saved.teacherId,saved)})};
+ $('#course-phase').value=String(old.cyclePhase||0);
+ $('#course-class').onchange=()=>fill();
+ $('#course-subject').onchange=()=>fill();
+ $('#course-teacher').onchange=updateMerge;
+ $('#course-phase').onchange=updateMerge;
+ $('#course-count').oninput=totals;
+ $('#course-length').oninput=totals;
+ const group=lookup('groups',old.groupId);
+ fill(group?.memberGroupIds||[old.groupId]);
+ totals();
 };

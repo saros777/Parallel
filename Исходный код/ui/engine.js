@@ -101,10 +101,24 @@ function profileLines(rows,db,classId){
  });
 }
 function disjoint(a,b,db){
+ function groupParts(row){
+  if(row.profileManual||!row.groupId)return [row];
+  const members=(db.groups||[]).find(g=>g.id===row.groupId)?.memberGroupIds;
+  if(!members?.length)return [row];
+  return members.map(groupId=>{
+   const group=db.groups.find(g=>g.id===groupId&&g.classId===row.classId);
+   return group?{...row,groupId,groupName:group.name,profileAudience:null}:null;
+  });
+ }
+ const right=groupParts(b);
+ return groupParts(a).every(x=>x&&right.every(y=>y&&individualDisjoint(x,y,db)));
+}
+function individualDisjoint(a,b,db){
  // A profile may include several directory groups. Check the actual pupils first.
  const aa=audience(a,db),bb=audience(b,db);
  if(aa||bb)return !!(aa?.length&&bb?.length&&!aa.some(x=>bb.includes(x)));
- if(a.groupId&&b.groupId&&a.groupId!==b.groupId){const ga=(db.groups||[]).find(g=>g.id===a.groupId),gb=(db.groups||[]).find(g=>g.id===b.groupId);if(ga&&gb&&ga.classId===gb.classId&&ga.subjectId===gb.subjectId)return true;}
+ if(a.groupId&&a.groupId===b.groupId)return false;
+ if(a.groupId&&b.groupId){const ga=(db.groups||[]).find(g=>g.id===a.groupId),gb=(db.groups||[]).find(g=>g.id===b.groupId);if(ga&&gb&&ga.classId===gb.classId&&ga.subjectId===gb.subjectId)return true;}
  function ordinal(n){if(/первая|первой/i.test(n))return '1';if(/вторая|второй/i.test(n))return '2';return n.match(/(?:^|\D)([12])(?:\D|$)/)?.[1]}
  const ga=ordinal(a.groupName||''),gb=ordinal(b.groupName||'');
  return !!(ga&&gb&&ga!==gb);

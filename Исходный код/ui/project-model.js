@@ -42,10 +42,49 @@
    }
   }
  }
+ function courseGroups(db,classId,subjectId){
+  return db.groups.filter(g=>g.classId===classId&&(!g.subjectId||g.subjectId===subjectId));
+ }
+ function combinedGroup(db,classId,subjectId,selection){
+  const groups=courseGroups(db,classId,subjectId),byId=new Map(groups.map(g=>[g.id,g]));
+  if(!selection.length)return null;
+  if(selection.length===1&&byId.has(selection[0]))return byId.get(selection[0]);
+  const members=new Map();
+  for(const id of selection){
+   const picked=byId.get(id);
+   if(!picked)throw Error('Выберите подгруппы этого класса и предмета');
+   for(const member of picked.memberGroupIds||[id]){
+    const row=byId.get(member);
+    if(!row||row.memberGroupIds?.length)throw Error('Обновите состав объединённой группы в справочнике');
+    members.set(member,row);
+   }
+  }
+  const rows=[...members.values()],ids=[...members.keys()];
+  if(rows.length===1)return rows[0];
+  const existing=groups.find(g=>g.memberGroupIds?.length===ids.length&&g.memberGroupIds.every(id=>members.has(id)));
+  if(existing)return existing;
+  const name=rows.map(g=>g.name).join(' + ');
+  const profileKeys=engine().classProfiles({classId},db);
+  if(profileKeys.length){
+   const parts=rows.map(g=>engine().profileAudience({...g,groupName:g.name,subjectId},db));
+   if(parts.every(keys=>keys.length)){
+    const audience=new Set(parts.flat());
+    const same=groups.find(g=>{
+     const keys=engine().profileAudience({...g,groupName:g.name,subjectId},db);
+     return keys.length===audience.size&&keys.every(key=>audience.has(key));
+    });
+    if(same)return same;
+   }
+  }
+  const record={id:uid('group'),classId,subjectId,name,shortName:rows.map(g=>g.shortName||g.name).join(' + '),
+   level:rows.every(g=>g.level===rows[0].level)?rows[0].level:'',memberGroupIds:ids,studioEdited:true};
+  db.groups.push(record);
+  return record;
+ }
  function syncGroup(db,before,group){
   if(!before)return;
   const template=SM.template(db);
-  const fields={classId:group.classId,subjectId:group.subjectId,groupName:group.name};
+  const fields={classId:group.classId,groupName:group.name,...(group.subjectId?{subjectId:group.subjectId}:{})};
   for(const course of db.courses.filter(c=>c.groupId===group.id)){
    const next={...course,...fields,level:group.level,studioEdited:true};
    syncCourseOverrides(db,course,next,template);
@@ -55,10 +94,20 @@
   for(const patch of Object.values(db.overrides||{})){
    if(patch.groupId!==group.id)continue;
    if(patch.classId===before.classId)patch.classId=group.classId;
-   if(patch.subjectId===before.subjectId)patch.subjectId=group.subjectId;
+   if(group.subjectId&&patch.subjectId===before.subjectId)patch.subjectId=group.subjectId;
    if(Object.hasOwn(patch,'groupName'))patch.groupName=group.name;
   }
   if(db.baseSchedule||template.some(l=>l.groupId===group.id))db.baseSchedule={...db.baseSchedule,week:SM.anchor(db),lessons:template};
+  if(!group.memberGroupIds?.length&&before.name!==group.name){
+   for(const combined of db.groups.filter(g=>g.memberGroupIds?.includes(group.id))){
+    const members=combined.memberGroupIds.map(id=>db.groups.find(g=>g.id===id)).filter(Boolean);
+    if(members.length!==combined.memberGroupIds.length)continue;
+    const previous={...combined};
+    combined.name=members.map(g=>g.name).join(' + ');
+    combined.shortName=members.map(g=>g.shortName||g.name).join(' + ');
+    syncGroup(db,previous,combined);
+   }
+  }
   syncTeachingAssignments(db);
  }
  function roomDetails(room){
@@ -105,6 +154,7 @@
   if(!returnToReserve&&placed.length&&old&&(old.length||1)!==length)throw Error('Для изменения длительности отметьте «Снять размещённые уроки»');
   for(const l of existing){
    Object.assign(l,{teacherId:next.teacherId||null,subjectId:next.subjectId,classId:next.classId,groupId:next.groupId,groupName:next.groupName});
+   if((old?.groupId||null)!==next.groupId){delete l.profileManual;delete l.profileAudience}
    if((next.roomId||null)!==(old?.roomId||null)&&(next.roomId||l.roomId===old?.roomId)){
     l.roomId=next.roomId||null;
     l.roomMode=next.roomId?'manual':'auto';
@@ -136,6 +186,8 @@
  function removeDirectory(db,kind,id){
   const record=db[kind].find(row=>row.id===id);
   if(!record)return;
+  if(kind==='groups'&&db.groups.some(g=>g.memberGroupIds?.includes(id)))
+   throw Error('Подгруппа входит в состав объединённой группы. Сначала измените назначение объединённой группы.');
   const groupIds=new Set(db.groups.filter(g=>kind==='groups'&&g.id===id||kind==='classes'&&g.classId===id).map(g=>g.id));
   const removesAudience=row=>kind==='classes'&&row.classId===id||kind==='subjects'&&row.subjectId===id||groupIds.has(row.groupId);
   const courseIds=new Set(db.courses.filter(removesAudience).map(c=>c.id));
@@ -429,6 +481,6 @@
   }catch(e){issues.push(pending.sheet+', строка '+pending.row+': '+e.message)}
   return {next,issues,counts,preview};
  }
- const api={names,columns,slots,weekday,availability,courseCount,workingCopy,upsertCourse,removeCourse,removeDirectory,syncGroup,roomDetails,roomRecord,setRoomTeacher,newProject,historyEntry,restoreHistory,historyState,exportBook,importPlan,short,fields};
+ const api={names,columns,slots,weekday,availability,courseCount,courseGroups,combinedGroup,workingCopy,upsertCourse,removeCourse,removeDirectory,syncGroup,roomDetails,roomRecord,setRoomTeacher,newProject,historyEntry,restoreHistory,historyState,exportBook,importPlan,short,fields};
  root.ProjectModel=api;if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

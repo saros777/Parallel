@@ -150,7 +150,7 @@
    <button id="phone-save">Сохранить копию в файл</button><button id="phone-drive">Яндекс Диск</button><button id="phone-new">Новое расписание</button></div>
    <p>Правки автоматически остаются на телефоне. Перед удалением приложения сохраните файл в отдельную папку.</p>
    <p>Для переноса с компьютера выберите файл .parallel в приложении «Файлы». Чтобы вернуть изменения на ПК, нажмите «Сохранить» и выберите папку. Для синхронизации используйте «Яндекс Диск».</p>
-   <small>Параллель · Android · 5.4.49</small></section>`;
+   <small>Параллель · Android · 5.4.50</small></section>`;
   $('#phone-open').onclick=()=>projectOpen();
   $('#phone-save').onclick=()=>projectSave(true);
   $('#phone-drive').onclick=()=>window.parallelOpenDrive();

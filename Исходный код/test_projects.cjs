@@ -102,3 +102,26 @@ assert.equal(P.historyState({extraLessons:[movedRow],overrides:{lesson:{roomId:'
  assert.deepEqual(plan.issues,[]);
  assert.deepEqual(P.roomDetails(plan.next.rooms[0]),{number:'12а',title:'Лаборатория'});
 }
+
+{
+ const d=fixture();
+ d.groups.push(
+  {id:'second',classId:'c1',subjectId:'s1',name:'Вторая группа'},
+  {id:'third',classId:'c1',subjectId:'s1',name:'Третья группа'},
+  {id:'foreign',classId:'c1',subjectId:'s2',name:'Группа 1'}
+ );
+ assert.equal(P.combinedGroup(d,'c1','s1',[]),null);
+ assert.equal(P.combinedGroup(d,'c1','s1',['g1']).id,'g1');
+ assert.throws(()=>P.combinedGroup(d,'c1','s1',['g1','foreign']),/этого класса и предмета/);
+ const merged=P.combinedGroup(d,'c1','s1',['g1','second']);
+ assert.deepEqual(merged.memberGroupIds,['g1','second']);
+ assert.equal(P.combinedGroup(d,'c1','s1',['second','g1']).id,merged.id);
+ const lesson=g=>({classId:'c1',groupId:g.id,groupName:g.name});
+ assert.equal(E.disjoint(lesson(merged),lesson(d.groups[0]),d),false);
+ assert.equal(E.disjoint(lesson(merged),lesson(d.groups.find(g=>g.id==='third')),d),true);
+ const member=d.groups[0],renamed={...member,name:'Первая группа'};
+ d.groups[0]=renamed;
+ P.syncGroup(d,member,renamed);
+ assert.equal(merged.name,'Первая группа + Вторая группа');
+ assert.throws(()=>P.removeDirectory(d,'groups',member.id),/входит в состав/);
+}
