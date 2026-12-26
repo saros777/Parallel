@@ -1,0 +1,93 @@
+name: Published Android APK security review
+on:
+  push:
+    branches: [codex/android-apk-security-review]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  scan:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - name: Update Microsoft Defender and scan the exact published Android downloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $defender = Get-Service WinDefend
+          if ($defender.Status -ne 'Running') {
+            Set-Service WinDefend -StartupType Automatic
+            Start-Service WinDefend
+          }
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+              $ready = $false
+              for ($probe = 0; $probe -lt 30; $probe++) {
+                try {
+                  if ((Get-MpComputerStatus).AMServiceEnabled) { $ready = $true; break }
+                } catch { }
+                Start-Sleep -Seconds 2
+              }
+              if (-not $ready) { throw 'Defender service did not become ready' }
+              Set-MpPreference -SubmitSamplesConsent 2
+              if ($attempt -eq 2) { Update-MpSignature -UpdateSource MMPC }
+              else { Update-MpSignature -UpdateSource MicrosoftUpdateServer }
+              break
+            } catch {
+              if ($attempt -eq 3) { throw }
+              Write-Output "::notice::Retrying Defender preparation: $($_.Exception.Message)"
+              Start-Sleep -Seconds 5
+            }
+          }
+          $state = Get-MpComputerStatus
+          if (-not $state.AMServiceEnabled -or -not $state.AntivirusEnabled -or $state.AntivirusSignatureAge -gt 1) {
+            throw 'Available Defender service and updated signatures are required'
+          }
+          $state | Select-Object AntivirusEnabled,RealTimeProtectionEnabled,AMProductVersion,AMEngineVersion,AntivirusSignatureVersion,AntivirusSignatureLastUpdated | Format-List
+          $scanner = Get-ChildItem "$env:ProgramData/Microsoft/Windows Defender/Platform/*/MpCmdRun.exe" -File |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $scanner) { throw 'Defender scan command unavailable' }
+          $folder = Join-Path $env:RUNNER_TEMP 'parallel-apk-review'
+          New-Item -Type Directory -Path $folder | Out-Null
+          $samples = @(
+            @{
+              File = 'Parallel-5.4.50-android.apk'
+              Url = 'https://raw.githubusercontent.com/saros777/Parallel/262995b78084dcbe2f967ff4212de2c407fe0edb/releases/5.4.50/Parallel-5.4.50-android.apk'
+              SHA256 = '50e38e4832a4fa4385b60784a9025867e83557661b9fb8a6c16c1d5a6f714ae0'
+            },
+            @{
+              File = 'Parallel-5.4.52-android.apk'
+              Url = 'https://raw.githubusercontent.com/saros777/Parallel/a0f5a3d53e6c0d021b59ddee19519fdd40345e2b/releases/5.4.52/Parallel-5.4.52-android.apk'
+              SHA256 = 'fd587e2feacd849bab2dc2c2ddabd6c69bbb3a129d14a7a4fa84f24be259626e'
+            }
+          )
+          $results = foreach ($sample in $samples) {
+            $file = Join-Path $folder $sample.File
+            $scanFrom = (Get-Date).AddSeconds(-2)
+            curl.exe --silent --show-error --fail --location --max-time 40 $sample.Url --output $file
+            $download = $LASTEXITCODE
+            $hashOk = (Test-Path -LiteralPath $file) -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $sample.SHA256
+            $scannerExit = $null
+            if ($hashOk) {
+              Set-Content -LiteralPath $file -Stream Zone.Identifier -Value @('[ZoneTransfer]', 'ZoneId=3', "HostUrl=$($sample.Url)")
+              & $scanner -Scan -ScanType 3 -File $file | Out-Host
+              $scannerExit = $LASTEXITCODE
+            }
+            $detections = @(Get-MpThreatDetection | Where-Object {
+              $_.InitialDetectionTime -ge $scanFrom -and ($_.Resources -join ' ') -match [regex]::Escape($file)
+            })
+            $names = @(Get-MpThreat | Where-Object ThreatID -in @($detections.ThreatID) | ForEach-Object ThreatName)
+            [pscustomobject]@{
+              file = $sample.File
+              expectedSha256 = $sample.SHA256
+              sha256Matched = $hashOk
+              downloadExit = $download
+              scannerExit = $scannerExit
+              remainsUnchanged = (Test-Path -LiteralPath $file) -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $sample.SHA256
+              detectionCount = $detections.Count
+              threatNames = $names
+            }
+          }
+          $results | ConvertTo-Json -Depth 4
+          if (@($results | Where-Object {
+            $_.downloadExit -ne 0 -or -not $_.sha256Matched -or $_.scannerExit -ne 0 -or -not $_.remainsUnchanged -or $_.detectionCount -ne 0
+          }).Count) { throw 'One or more APKs failed the download or Defender check. See the per-file results.' }
