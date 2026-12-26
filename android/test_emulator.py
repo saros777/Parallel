@@ -86,7 +86,12 @@ def shell(*args):
 
 def screen():
     xml = f"/data/local/tmp/parallel-{TAG}.xml"
-    dump = shell(f"uiautomator dump {xml} >/dev/null && cat {xml} && rm {xml}")
+    try:
+        dump = shell(f"uiautomator dump {xml} >/dev/null && cat {xml} && rm {xml}")
+    except RuntimeError as error:
+        if "null root node returned" in str(error) or "could not get idle state" in str(error):
+            return []
+        raise
     if "<hierarchy" not in dump:
         return []
     return list(ET.fromstring(dump[dump.index("<hierarchy"):]).iter("node"))
