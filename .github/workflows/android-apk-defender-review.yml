@@ -60,6 +60,49 @@ jobs:
               SHA256 = 'fd587e2feacd849bab2dc2c2ddabd6c69bbb3a129d14a7a4fa84f24be259626e'
             }
           )
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+
+          [ComImport]
+          [Guid("73db1241-1e85-4581-8e4f-a81e1d0f8c57")]
+          [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+          internal interface IAttachmentExecute
+          {
+              [PreserveSig] int SetClientTitle([MarshalAs(UnmanagedType.LPWStr)] string title);
+              [PreserveSig] int SetClientGuid(ref Guid guid);
+              [PreserveSig] int SetLocalPath([MarshalAs(UnmanagedType.LPWStr)] string path);
+              [PreserveSig] int SetFileName([MarshalAs(UnmanagedType.LPWStr)] string name);
+              [PreserveSig] int SetSource([MarshalAs(UnmanagedType.LPWStr)] string source);
+              [PreserveSig] int SetReferrer([MarshalAs(UnmanagedType.LPWStr)] string referrer);
+              [PreserveSig] int CheckPolicy();
+              [PreserveSig] int Prompt(IntPtr window, int prompt, out int action);
+              [PreserveSig] int Save();
+          }
+
+          public static class AttachmentReview
+          {
+              public static int[] Check(string path, string source)
+              {
+                  var service = new Guid("4125dd96-e03a-4103-8f70-e0597d803b9c");
+                  object instance = Activator.CreateInstance(Type.GetTypeFromCLSID(service, true));
+                  try
+                  {
+                      var app = (IAttachmentExecute)instance;
+                      Marshal.ThrowExceptionForHR(app.SetClientTitle("Parallel APK review"));
+                      Marshal.ThrowExceptionForHR(app.SetLocalPath(path));
+                      Marshal.ThrowExceptionForHR(app.SetSource(source));
+                      int policy = app.CheckPolicy();
+                      int save = policy < 0 ? policy : app.Save();
+                      return new int[] { policy, save };
+                  }
+                  finally
+                  {
+                      Marshal.ReleaseComObject(instance);
+                  }
+              }
+          }
+          '@
           $results = foreach ($sample in $samples) {
             $file = Join-Path $folder $sample.File
             $scanFrom = (Get-Date).AddSeconds(-2)
@@ -67,10 +110,15 @@ jobs:
             $download = $LASTEXITCODE
             $hashOk = (Test-Path -LiteralPath $file) -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $sample.SHA256
             $scannerExit = $null
+            $attachmentPolicy = $null
+            $attachmentSave = $null
             if ($hashOk) {
               Set-Content -LiteralPath $file -Stream Zone.Identifier -Value @('[ZoneTransfer]', 'ZoneId=3', "HostUrl=$($sample.Url)")
               & $scanner -Scan -ScanType 3 -File $file | Out-Host
               $scannerExit = $LASTEXITCODE
+              if ($scannerExit -eq 0 -and (Test-Path -LiteralPath $file)) {
+                $attachmentPolicy, $attachmentSave = [AttachmentReview]::Check($file, $sample.Url)
+              }
             }
             $detections = @(Get-MpThreatDetection | Where-Object {
               $_.InitialDetectionTime -ge $scanFrom -and ($_.Resources -join ' ') -match [regex]::Escape($file)
@@ -82,6 +130,8 @@ jobs:
               sha256Matched = $hashOk
               downloadExit = $download
               scannerExit = $scannerExit
+              attachmentPolicy = if ($null -ne $attachmentPolicy) { '0x{0:X8}' -f $attachmentPolicy }
+              attachmentSave = if ($null -ne $attachmentSave) { '0x{0:X8}' -f $attachmentSave }
               remainsUnchanged = (Test-Path -LiteralPath $file) -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $sample.SHA256
               detectionCount = $detections.Count
               threatNames = $names
@@ -89,5 +139,5 @@ jobs:
           }
           $results | ConvertTo-Json -Depth 4
           if (@($results | Where-Object {
-            $_.downloadExit -ne 0 -or -not $_.sha256Matched -or $_.scannerExit -ne 0 -or -not $_.remainsUnchanged -or $_.detectionCount -ne 0
+            $_.downloadExit -ne 0 -or -not $_.sha256Matched -or $_.scannerExit -ne 0 -or $_.attachmentSave -ne '0x00000000' -or -not $_.remainsUnchanged -or $_.detectionCount -ne 0
           }).Count) { throw 'One or more APKs failed the download or Defender check. See the per-file results.' }
