@@ -231,19 +231,21 @@ jobs:
           Get-ChildItem $output -File | Where-Object Name -ne 'Parallel-5.4.49-SHA256.txt' | Sort-Object Name | ForEach-Object {
             "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
           } | Set-Content -LiteralPath "$output/Parallel-5.4.49-SHA256.txt" -Encoding utf8NoBOM
+          # The release branch only receives the verified output files.
+          # The publishing token does not change GitHub workflow definitions.
+          $verified = Join-Path $env:RUNNER_TEMP 'parallel-verified-release-549'
+          Move-Item -LiteralPath $output -Destination $verified
+          git fetch origin refs/heads/codex/parallel-5.4-files
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read previous verified release history' }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Could not check out the verified release branch' }
+          New-Item -ItemType Directory -Force $output | Out-Null
+          Get-ChildItem -LiteralPath $verified -File | Copy-Item -Destination $output
           git config user.name 'Parallel build verification'
           git config user.email 'build-verification@users.noreply.github.com'
           git add releases/5.4.49
           git commit -m 'Publish Windows-tested MSI and portable ZIP 5.4.49'
           if ($LASTEXITCODE -ne 0) { throw 'Verified output commit failed' }
-          git ls-remote --exit-code --heads origin refs/heads/codex/parallel-5.4-files | Out-Null
-          if ($LASTEXITCODE -eq 0) {
-            git fetch origin refs/heads/codex/parallel-5.4-files
-            if ($LASTEXITCODE -ne 0) { throw 'Could not read previous verified release history' }
-            # Keep this run's verified snapshot while retaining prior publication ancestry.
-            git merge --strategy=ours --no-edit FETCH_HEAD
-            if ($LASTEXITCODE -ne 0) { throw 'Could not preserve release history' }
-          } elseif ($LASTEXITCODE -ne 2) { throw 'Could not check verified file branch' }
           $pushOutput = git push origin HEAD:refs/heads/codex/parallel-5.4-files 2>&1
           $pushExit = $LASTEXITCODE
           $pushOutput | ForEach-Object { Write-Output $_ }
