@@ -213,6 +213,30 @@ def move_by_touch(source, destination):
     time.sleep(.6)
 
 
+def reopen_document(name):
+    action("O", "Открыть", "Открыть файл")
+    deadline = time.monotonic() + 35
+    while time.monotonic() < deadline:
+        nodes = screen()
+        confirm = find(nodes, "Продолжить без сохранения")
+        if confirm is not None:
+            tap(confirm)
+            continue
+        picker = [node for node in nodes if node.get("package", "").endswith(".documentsui")]
+        if not picker:
+            time.sleep(.35)
+            continue
+        document = find(picker, name)
+        if document is None:
+            downloads()
+            continue
+        tap(document)
+        wait_for("Пересчитать день", "Пересчёт")
+        print("Opened", name)
+        return
+    raise RuntimeError(f"DocumentsUI did not open {name}")
+
+
 def manual_and_reopen(folder):
     # A manually introduced gap must not be silently closed by the optimizer.
     move_by_touch(3, 4)
@@ -224,17 +248,7 @@ def manual_and_reopen(folder):
     wait_for("Открыть")
     # Open the original again first so the file read cannot pass via in-memory state.
     for name in (SOURCE, "manual" + TAG + ".parallel"):
-        action("O", "Открыть", "Открыть файл")
-        confirm = "Продолжить без сохранения"
-        target = wait_for(name, "Show roots", "Open navigation drawer", "Downloads", confirm)
-        if confirm in labels(target):
-            tap(target)
-        wait_for(name, "Show roots", "Open navigation drawer", "Downloads")
-        if find(screen(), name) is None:
-            downloads()
-        tap(wait_for(name))
-        wait_for("Пересчитать день", "Пересчёт")
-        print("Opened", name)
+        reopen_document(name)
     recalculate(False)
     loaded = save(folder, "reopened", 4)
     for key in ("overrides", "absences", "history", "baseSchedule"):
