@@ -307,16 +307,7 @@ func (b *DesktopBridge) syncYandexSave(session projectSession, raw []byte, revis
 		}
 	}
 	if errors.Is(err, errYandexProjectExists) && ref.Version == "" {
-		suffix, randomErr := randomYandexValue(6)
-		if randomErr != nil {
-			return pending(randomErr)
-		}
-		name := []rune(ref.Name)
-		if len(name) > 65 {
-			name = name[:65]
-		}
-		ref.Name = string(name) + " (" + suffix + ")"
-		version, conflict, err = disk.save(ctx, ref.Name, "", raw)
+		return pending(errors.New("Одноимённое расписание уже есть на Яндекс Диске. Откройте нужное расписание через «Файл → Яндекс Диск» для дальнейшей синхронизации."))
 	}
 	if err != nil {
 		if errors.Is(err, yandexHTTPError(http.StatusConflict)) {

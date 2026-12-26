@@ -7,5 +7,5 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-echo Готово: dist\Parallel.exe и dist\Parallel-5.4.51-x64.msi
+echo Готово: dist\Parallel.exe и dist\Parallel-5.4.52-x64.msi
 pause

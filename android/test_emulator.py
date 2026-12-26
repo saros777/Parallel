@@ -141,8 +141,8 @@ def downloads():
 
 def save(folder, prefix, expected_slot=2):
     name = prefix + TAG + ".parallel"
-    print(f"Saving {name} through DocumentsUI", flush=True)
-    action("S", "Сохранить", "Сохранить файл")
+    print(f"Saving a separate copy {name} through DocumentsUI", flush=True)
+    shell("input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_SHIFT_LEFT", "KEYCODE_S")
     wait_for("Save")
     downloads()
     wait_for("Save")
@@ -161,6 +161,20 @@ def save(folder, prefix, expected_slot=2):
                 return verify(folder / name, expected_slot)
         time.sleep(.4)
     raise RuntimeError(f"No complete archive at {DOWNLOAD}{name}")
+
+
+def update_original(folder, check_change=False):
+    original = folder / SOURCE
+    before = original.read_bytes()
+    action("S", "Сохранить", "Сохранить файл")
+    wait_for("Файл обновлён")
+    adb("pull", DOWNLOAD + SOURCE, original)
+    if check_change and original.read_bytes() == before:
+        raise RuntimeError("Save left the original file untouched")
+    verify(original)
+    if SOURCE.replace(".parallel", " (1).parallel") in shell("ls", DOWNLOAD).splitlines():
+        raise RuntimeError("Save created a second document in Downloads")
+    print("Verified ordinary Save updated the original .parallel", flush=True)
 
 
 def recalculate(first_run):
@@ -247,11 +261,13 @@ def run(folder):
     if "--manual-reopen" in sys.argv:
         return manual_and_reopen(folder)
     recalculate(True)
+    update_original(folder, check_change=True)
     save(folder, "out")
     print("Checking recovery after force-stop", flush=True)
     shell("am", "force-stop", APP)
     shell("am", "start", "-W", "-n", APP + "/.MainActivity")
     recalculate(False)
+    update_original(folder)
     save(folder, "restored")
     print("PASS — SAF open, replacement, move, export, recovery and repeat calculation")
 

@@ -73,7 +73,7 @@ func TestYandexOAuthCallbackAndExchange(t *testing.T) {
 	if err := fetchYandexProfile(t.Context(), client, &account); err != nil || account.Login != "school" || account.OwnerID != "owner" || time.Until(account.ExpiresAt) < 50*time.Minute {
 		t.Fatal("profile wasn't bound to the account", err)
 	}
-	for _, link := range []string{"http://uploader.disk.yandex.net/a", "https://disk.yandex.net.evil.invalid/a", "https://user@disk.yandex.net/a", "https://disk.yandex.net:8443/a"} {
+	for _, link := range []string{"http://uploader1d.dst.yandex.net/a", "https://disk.yandex.net.evil.invalid/a", "https://user@disk.yandex.net/a", "https://disk.yandex.net:8443/a", "https://downloader.dst.yandex.ru.evil.invalid/a", "https://fakedst.yandex.net/a", "https://downloader.dst.yandex.ru/a#fragment"} {
 		p, _ := url.Parse(link)
 		if yandexTransferURL(p) {
 			t.Fatal("accepted unsafe transfer address", link)
@@ -100,7 +100,7 @@ func (f *fakeYandexDisk) transport(r *http.Request) (*http.Response, error) {
 	}
 	q := r.URL.Query()
 	resource, host := q.Get("path"), r.URL.Hostname()
-	if host == "uploader.disk.yandex.net" || host == "downloader.disk.yandex.ru" {
+	if host == "uploader1d.dst.yandex.net" || host == "downloader.dst.yandex.ru" {
 		if r.Header.Get("Authorization") != "" {
 			return nil, fmt.Errorf("token leaked to a signed link")
 		}
@@ -145,9 +145,9 @@ func (f *fakeYandexDisk) transport(r *http.Request) (*http.Response, error) {
 		if q.Get("overwrite") != "false" {
 			return nil, fmt.Errorf("the upload did not guard against overwriting a version")
 		}
-		return cloudTestResponse(200, map[string]string{"href": "https://uploader.disk.yandex.net/transfer?" + q.Encode(), "method": "PUT"})
+		return cloudTestResponse(200, map[string]string{"href": "https://uploader1d.dst.yandex.net:443/transfer?" + q.Encode(), "method": "PUT"})
 	case "/v1/disk/resources/download":
-		return cloudTestResponse(200, map[string]string{"href": "https://downloader.disk.yandex.ru/transfer?" + q.Encode(), "method": "GET"})
+		return cloudTestResponse(200, map[string]string{"href": "https://downloader.dst.yandex.ru/transfer?" + q.Encode(), "method": "GET"})
 	}
 	if r.Method == "PUT" {
 		if f.dirs[resource] {
@@ -356,6 +356,37 @@ func TestYandexSaveAndResume(t *testing.T) {
 	}
 	if selected, err := second.ResumeYandexProject(); err != nil || selected.Token != "" || !semanticStateEqual(second.store.data.State, state) {
 		t.Fatal("cloud resume must keep unsaved edits", err)
+	}
+}
+
+func TestYandexOrdinarySaveDoesNotCreateAnotherProjectWithTheSameName(t *testing.T) {
+	service := &fakeYandexDisk{dirs: map[string]bool{}, files: map[string][]byte{}}
+	cloud := projectBridge(t)
+	local := projectBridge(t)
+	for _, bridge := range []*DesktopBridge{cloud, local} {
+		bridge.yandex = yandexConnection{loaded: true, account: cloudTestAccount(), client: &http.Client{Transport: yandexTransport(service.transport)}}
+	}
+	if _, err := cloud.SaveYandexCopy("Декабрь"); err != nil {
+		t.Fatal(err)
+	}
+	state := bytes.Replace(local.store.data.State, []byte(`"preferences":`), []byte(`"qaDuplicateName":true,"preferences":`), 1)
+	if bytes.Equal(state, local.store.data.State) {
+		t.Fatal("fixture must differ from the cloud project")
+	}
+	if _, err := local.NewProject(string(state)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "Декабрь.parallel")
+	local.savePath = func(string, string) (string, error) { return path, nil }
+	info, err := local.SaveProject(false)
+	if err != nil || !info.CloudPending || !strings.Contains(info.CloudWarning, "Одноимённое расписание") {
+		t.Fatalf("expected a pending local save and an explanation, got %+v, %v", info, err)
+	}
+	if len(service.files) != 1 {
+		t.Fatal("ordinary Save created a second cloud schedule")
+	}
+	if got, err := readProjectPath(path); err != nil || !semanticStateEqual(got, state) {
+		t.Fatal("local changes weren't saved", err)
 	}
 }
 

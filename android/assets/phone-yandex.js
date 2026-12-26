@@ -28,7 +28,7 @@
 
  projectSaveInternal=async(saveAs=false)=>{
   const cloud=files.cloud();
-  if(!cloud||saveAs)return localSave();
+  if(!cloud||saveAs)return localSave(saveAs);
   try{return await saveCloud(cloud.name,cloud)}
   catch(error){message(error.message+' Рабочая копия остаётся на телефоне.');return false}
  };
@@ -61,7 +61,7 @@
   });
  }
 
- function driveDialog(connection){
+ function driveDialog(connection,selectedName,selectedVersion){
   const active=connection.connected;
   const linked=files.cloud();
   const name=(projectInfo?.name||db.meta.projectName||'Расписание').replace(/\.parallel$/i,'');
@@ -69,8 +69,11 @@
    <label class="field">Расписание<select id="phone-drive-project" disabled></select></label>
    <label class="field">Версия<select id="phone-drive-version" disabled></select></label>
    <button id="phone-drive-open" class="primary" disabled>Открыть с Яндекс Диска</button>
-   <label class="field">Название новой копии<input id="phone-drive-name" maxlength="80" value="${h(name)}"></label>
-   <button id="phone-drive-copy">Создать расписание на Диске</button>
+   <details>
+    <summary>Создать отдельное расписание</summary>
+    <label class="field">Название<input id="phone-drive-name" maxlength="80" value="${h(name)}"></label>
+    <button id="phone-drive-copy">Создать расписание на Диске</button>
+   </details>
    <button id="phone-drive-logout">Выйти из Яндекс ID</button>`:
    `<p>Войдите под тем же Яндекс ID, что на компьютере.</p>
     <details><summary>Настройки входа</summary>
@@ -140,9 +143,10 @@
      versions.insertBefore(new Option('Выберите версию',''),versions.firstChild);
      versions.value='';
     }
-    versions.disabled=!items.length;
+    if(projects.value===selectedName&&items.some(item=>item.file===selectedVersion))versions.value=selectedVersion;
+   versions.disabled=!items.length;
     open.disabled=!versions.value;
-    status.textContent=tips.length>1?'На Диске несколько новых версий. Выберите нужную.':items.length?'':'У расписания пока нет версий.';
+    status.textContent=connection.error|| (tips.length>1?'На Диске несколько новых версий. Выберите нужную.':items.length?'':'У расписания пока нет версий.');
    }catch(error){if(batch===listed)show(error)}
   }
   projects.onchange=listVersions;
@@ -152,7 +156,9 @@
    $('#dialog').close();
    await projectTask(async()=>{
     try{if(await promptReplace())await adoptCloud(name,version,true)}
-    catch(error){message(error.message)}
+    catch(error){
+     if(!$('#dialog').open)driveDialog({...connection,error:error.message},name,version);
+    }
    });
   };
   $('#phone-drive-copy').onclick=async event=>{
@@ -169,7 +175,8 @@
   call('projects').then(({items})=>{
    if(!current())return;
    projects.replaceChildren(...items.sort((a,b)=>a.localeCompare(b,'ru')).map(name=>new Option(name,name)));
-   if(linked&&items.includes(linked.name))projects.value=linked.name;
+   const preferred=selectedName||linked?.name;
+   if(items.includes(preferred))projects.value=preferred;
    projects.disabled=!items.length;
    if(items.length)listVersions();
    else status.textContent='На Диске пока нет расписаний.';

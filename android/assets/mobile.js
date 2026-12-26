@@ -2,7 +2,7 @@
    reads or writes user documents. The shared editor still owns scheduling. */
 (()=>{
  const bridge=window.ParallelAndroid, pending=new Map();
- let serial=0, savedName='', blank=false, cloudRef=null;
+ let serial=0, savedName='', blank=false, cloudRef=null, localRef=null, localModified=false, legacyLocal=false;
  window.parallelAndroidResult=(id,result)=>{
   const task=pending.get(id);
   if(!task)return;
@@ -33,10 +33,13 @@
   const parsed=readDocument(result);
   return parsed?.state?.meta?parsed.state:parsed;
  }
- async function persistCopy(name,state,ref){
-  await request('persist',name,JSON.stringify(ref?{state,cloud:ref}:state));
+ async function persistCopy(name,state,ref,source=null,modified=projectModified,chooseTarget=false){
+  await request('persist',name,JSON.stringify({state,cloud:ref,local:source,modified,chooseTarget}));
   savedName=name;
   cloudRef=ref;
+  localRef=source;
+  localModified=modified;
+  legacyLocal=chooseTarget;
  }
  window.parallelPhoneFiles={
   request,read,persistCopy,
@@ -49,6 +52,7 @@
  const adopt=projectAdopt;
  projectAdopt=function(next,info){
   if(!info?.cloud)cloudRef=null;
+  if(!info?.localFile){localRef=null;legacyLocal=false}
   adopt(next,info);
  };
  function emptyProject(){
@@ -64,14 +68,22 @@
   if(init.method==='PUT'){
    const {state}=JSON.parse(init.body);
    const name=projectInfo?.name||savedName||'Расписание.parallel';
-   await persistCopy(name,state,cloudRef);
+   await persistCopy(name,state,cloudRef,localRef,projectModified,legacyLocal);
    return Response.json({revision:revision+1});
   }
   const stored=await request('load');
   blank=!stored.token;
   savedName=stored.name||'Расписание.parallel';
   const loaded=blank?emptyProject():readDocument(stored);
-  if(loaded?.state?.meta)cloudRef=loaded.cloud||null;
+  if(loaded?.state?.meta){
+   cloudRef=loaded.cloud||null;
+   localRef=loaded.local||null;
+   localModified=!!loaded.modified;
+   legacyLocal=!!loaded.chooseTarget;
+  }else if(!blank){
+   legacyLocal=true;
+   localModified=true;
+  }
   return Response.json({revision:0,updated:new Date(),state:loaded.state?.meta?loaded.state:loaded});
  };
  const docs=name=>(name||'Расписание').replace(/\.(parallel|json)$/i,'')+'.parallel';
@@ -83,25 +95,55 @@
    if(file.cancelled)return;
    const state=normalize(read(file));
    const name=docs(file.name);
-   await persistCopy(name,state,null);
-   projectAdopt(state,{name,modified:false});
+   await persistCopy(name,state,null,file.local||null,false);
+   projectAdopt(state,{name,path:name,localFile:true,modified:false});
    message('');
   }catch(error){message('Не удалось открыть расписание. '+error.message)}
  });
- projectSaveInternal=async()=>{
+ async function saveLocal(action){
   try{
    await projectFlush();
-   db.preferences=settings;
-   const name=docs(projectInfo?.name||db.meta.projectName),snapshot=JSON.stringify(db);
-   const file=await request('save',name,snapshot);
+   const serial=projectSerial, state={...db,preferences:settings};
+   const name=docs(projectInfo?.name||db.meta.projectName);
+   const payload=action==='save-current'?{source:localRef,state}:state;
+   const file=await request(action,name,JSON.stringify(payload));
    if(file.cancelled)return false;
-   savedName=file.name||name;
-   projectSetInfo({name:savedName,cloud:!!cloudRef,cloudProject:cloudRef?.name,modified:!!cloudRef&&projectModified});
-   await persistCopy(savedName,db,cloudRef);
-   message('Файл сохранён');
+   if(action==='save-copy'){
+    message('Копия сохранена');
+    return true;
+   }
+   const saved=file.name||name, modified=projectSerial!==serial||dirty||saving;
+   await persistCopy(saved,{...db,preferences:settings},null,file.local||null,modified);
+   projectSetInfo({name:saved,path:saved,modified});
+   if(route==='data')renderData();
+   message(action==='save'?'Файл сохранён':'Файл обновлён');
    return true;
   }catch(error){message('Не удалось завершить сохранение. '+error.message);return false}
+ }
+ projectSaveInternal=async(saveAs=false)=>{
+  if(saveAs)return saveLocal('save-copy');
+  if(localRef?.uri)return saveLocal('save-current');
+  if(legacyLocal){
+   setRoute('data');
+   message('Укажите прежний файл через «Обновить существующий файл» или откройте расписание на Яндекс Диске.');
+   return false;
+  }
+  if(localRef?.readOnly){
+   message('Файл доступен только для чтения. В разделе «Файлы» можно выбрать файл для обновления или сохранить копию.');
+   return false;
+  }
+  return saveLocal('save');
  };
+ function chooseExisting(){
+  if($('#dialog').open)return;
+  dialog('Обновить существующий файл?', '<p>Выберите файл .parallel, который нужно заменить текущим расписанием. Дальше кнопка «Сохранить» будет обновлять этот файл.</p>',[
+   {text:'Отмена',action:()=>$('#dialog').close()},
+   {text:'Выбрать файл',class:'primary',action:()=>{
+    $('#dialog').close();
+    projectTask(()=>saveLocal('save-to-existing'));
+   }}
+  ]);
+ }
  async function sendFile(action,name,source){
   const blob=source instanceof Blob?source:new Blob([source]);
   const encoded=ParallelWire.toBase64(new Uint8Array(await blob.arrayBuffer()));
@@ -134,7 +176,7 @@
  renderStatus=function(){
   originalStatus();
   if(!loading&&connected&&!saving&&!dirty&&!saveError){
-   $('#save-state').textContent=cloudRef?(projectModified?'Копия на телефоне':'Яндекс Диск'):projectModified?'Копия на телефоне':'На телефоне';
+   $('#save-state').textContent=projectModified?'Копия на телефоне':cloudRef?'Яндекс Диск':localRef?.uri?'Файл сохранён':'На телефоне';
   }
  };
  titles.data=['Файлы','Расписание на телефоне'];
@@ -147,12 +189,14 @@
    <h2>${h(projectInfo?.name||'Расписание')}</h2>
    <p>${db.classes.length} классов · ${db.teachers.length} учителей</p>
    <div class="project-actions"><button id="phone-open" class="primary">Открыть файл</button>
-   <button id="phone-save">Сохранить копию в файл</button><button id="phone-drive">Яндекс Диск</button><button id="phone-new">Новое расписание</button></div>
+   <button id="phone-save">Сохранить копию в файл</button>
+   ${cloudRef?'':'<button id="phone-save-existing">Обновить существующий файл…</button>'}<button id="phone-drive">Яндекс Диск</button><button id="phone-new">Новое расписание</button></div>
    <p>Правки автоматически остаются на телефоне. Перед удалением приложения сохраните файл в отдельную папку.</p>
-   <p>Для переноса с компьютера выберите файл .parallel в приложении «Файлы». Чтобы вернуть изменения на ПК, нажмите «Сохранить» и выберите папку. Для синхронизации используйте «Яндекс Диск».</p>
-   <small>Параллель · Android · 5.4.50</small></section>`;
+   <p>«Сохранить» обновляет открытый файл .parallel или открытое расписание на Яндекс Диске. Для расписания из старой версии можно указать файл через «Обновить существующий файл».</p>
+   <small>Параллель · Android · 5.4.52</small></section>`;
   $('#phone-open').onclick=()=>projectOpen();
   $('#phone-save').onclick=()=>projectSave(true);
+  $('#phone-save-existing')?.addEventListener('click',chooseExisting);
   $('#phone-drive').onclick=()=>window.parallelOpenDrive();
   $('#phone-new').onclick=()=>projectNew();
  };
@@ -184,7 +228,7 @@
  };
  document.addEventListener('parallel:workspace-ready',async()=>{
   if(!await window.parallelProjectReady)return;
-  projectSetInfo({name:savedName,cloud:!!cloudRef,cloudProject:cloudRef?.name,modified:!blank&&!cloudRef});
+  projectSetInfo({name:savedName,path:localRef?savedName:undefined,cloud:!!cloudRef,cloudProject:cloudRef?.name,modified:!blank&&!cloudRef&&localModified});
   if(blank){
    setRoute('data');
    $('#page-title').textContent='Параллель';

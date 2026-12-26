@@ -411,7 +411,8 @@ final class YandexDrive {
         return "https".equals(url.getProtocol()) && url.getUserInfo() == null && url.getRef() == null
                 && (url.getPort() == -1 || url.getPort() == 443)
                 && (host.equals("disk.yandex.net") || host.endsWith(".disk.yandex.net")
-                    || host.equals("disk.yandex.ru") || host.endsWith(".disk.yandex.ru"));
+                    || host.equals("disk.yandex.ru") || host.endsWith(".disk.yandex.ru")
+                    || host.endsWith(".dst.yandex.net") || host.endsWith(".dst.yandex.ru"));
     }
 
     private static byte[] transfer(JSONObject account, String path, String method, byte[] raw) throws Exception {

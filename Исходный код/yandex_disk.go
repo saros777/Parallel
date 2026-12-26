@@ -209,7 +209,9 @@ func yandexTransferURL(link *url.URL) bool {
 		return false
 	}
 	host := strings.ToLower(link.Hostname())
-	return host == "disk.yandex.net" || host == "disk.yandex.ru" || strings.HasSuffix(host, ".disk.yandex.net") || strings.HasSuffix(host, ".disk.yandex.ru")
+	return host == "disk.yandex.net" || host == "disk.yandex.ru" ||
+		strings.HasSuffix(host, ".disk.yandex.net") || strings.HasSuffix(host, ".disk.yandex.ru") ||
+		strings.HasSuffix(host, ".dst.yandex.net") || strings.HasSuffix(host, ".dst.yandex.ru")
 }
 
 func (d yandexDisk) transfer(ctx context.Context, resource, method string, raw []byte) (*http.Response, error) {

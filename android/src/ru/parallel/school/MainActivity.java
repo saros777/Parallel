@@ -6,6 +6,7 @@ import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.UriPermission;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
@@ -29,6 +30,9 @@ import org.json.JSONObject;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.security.DigestInputStream;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -41,6 +45,8 @@ public final class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String SHARE = "ru.parallel.school.share";
     private static final int PICK = 83, MAX = 64 * 1024 * 1024;
+    private static final int DOCUMENT_ACCESS = Intent.FLAG_GRANT_READ_URI_PERMISSION
+            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
     private static final ExecutorService STORAGE = Executors.newSingleThreadExecutor();
     private static final String MANIFEST = "{\"format\":\"parallel-schedule\",\"version\":1}";
     private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -147,12 +153,13 @@ public final class MainActivity extends Activity {
 
     private static final class Request {
         final String id, action, name, payload;
+        int grantFlags;
         Request(String id, String action, String name, String payload) {
             this.id = id;
             this.action = action;
             this.payload = payload;
             String file = cleanName(name);
-            this.name = "save".equals(action) && !file.toLowerCase(Locale.ROOT).endsWith(".parallel")
+            this.name = ("save".equals(action) || "save-copy".equals(action)) && !file.toLowerCase(Locale.ROOT).endsWith(".parallel")
                     ? file + ".parallel" : file;
         }
     }
@@ -169,6 +176,7 @@ public final class MainActivity extends Activity {
                 case "load":
                 case "persist":
                 case "share":
+                case "save-current":
                     STORAGE.execute(() -> process(r, null));
                     return;
                 default:
@@ -202,16 +210,21 @@ public final class MainActivity extends Activity {
                     return;
                 case "open":
                 case "save":
+                case "save-copy":
+                case "save-to-existing":
                 case "export":
                     if (pending != null) {
                         error(r.id, "Завершите предыдущий выбор файла.");
                         return;
                     }
-                    boolean open = r.action.equals("open");
+                    boolean open = r.action.equals("open") || r.action.equals("save-to-existing");
                     Intent pick = new Intent(open ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT);
                     pick.addCategory(Intent.CATEGORY_OPENABLE);
                     pick.setType(open ? "*/*" : mime(r.name));
                     if (!open) pick.putExtra(Intent.EXTRA_TITLE, r.name);
+                    if (open || r.action.equals("save")) {
+                        pick.addFlags(DOCUMENT_ACCESS | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    }
                     startActivityForResult(pick, PICK);
                     pending = r;
                     return;
@@ -234,6 +247,7 @@ public final class MainActivity extends Activity {
         } else if (!"content".equals(uri.getScheme()) || SHARE.equals(uri.getAuthority())) {
             error(r.id, "Выберите документ через системное окно «Файлы».");
         } else {
+            r.grantFlags = data.getFlags() & DOCUMENT_ACCESS;
             STORAGE.execute(() -> process(r, uri));
         }
     }
@@ -331,23 +345,20 @@ public final class MainActivity extends Activity {
                     result(r.id, object("ok", true, "name", r.name));
                     break;
                 case "open":
-                    try (InputStream raw = getContentResolver().openInputStream(uri)) {
-                        if (raw == null) throw new IOException();
-                        deliver(r.id, displayName(uri, "Расписание.parallel"), readProject(raw));
-                    }
+                    openDocument(r, uri);
                     break;
                 case "save":
+                case "save-copy":
+                case "save-current":
+                case "save-to-existing":
+                    saveDocument(r, uri);
+                    break;
                 case "export":
-                    boolean project = r.action.equals("save");
-                    if (project) verifySize(r.payload);
                     try (OutputStream raw = getContentResolver().openOutputStream(uri, "wt")) {
                         if (raw == null) throw new IOException();
                         BufferedOutputStream file = new BufferedOutputStream(raw);
-                        if (project) writeProject(file, r.payload);
-                        else {
-                            writeBinary(file, r.payload);
-                            file.flush();
-                        }
+                        writeBinary(file, r.payload);
+                        file.flush();
                     }
                     result(r.id, object("ok", true, "name", displayName(uri, r.name)));
                     break;
@@ -363,6 +374,149 @@ public final class MainActivity extends Activity {
                     : "Не удалось записать файл. Проверьте доступ и свободное место на телефоне.";
             error(r.id, detail);
         }
+    }
+
+    private static boolean parallelName(String name) {
+        return name.toLowerCase(Locale.ROOT).endsWith(".parallel");
+    }
+
+    private boolean hasDocumentAccess(Uri uri) {
+        if (!"content".equals(uri.getScheme()) || SHARE.equals(uri.getAuthority())) return false;
+        for (UriPermission permission : getContentResolver().getPersistedUriPermissions()) {
+            if (uri.equals(permission.getUri()) && permission.isReadPermission() && permission.isWritePermission()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean retainDocument(Request r, Uri uri) {
+        if (r.grantFlags == DOCUMENT_ACCESS) {
+            try {
+                getContentResolver().takePersistableUriPermission(uri, DOCUMENT_ACCESS);
+            } catch (SecurityException ignored) { }
+        }
+        return hasDocumentAccess(uri);
+    }
+
+    private void openDocument(Request r, Uri uri) throws Exception {
+        String name = displayName(uri, "Расписание.parallel");
+        boolean parallel = parallelName(name);
+        boolean writable = parallel && (r.grantFlags == DOCUMENT_ACCESS || hasDocumentAccess(uri));
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IOException();
+            if (!writable) {
+                deliver(r.id, name, readProject(in), null, parallel ? object("readOnly", true) : null);
+                return;
+            }
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (DigestInputStream scan = new DigestInputStream(new Limited(in, MAX), digest)) {
+                // Keep the stream open until the entire archive, including its ZIP directory, is hashed.
+                Transfer state = readProject(new FilterInputStream(scan) {
+                    @Override public void close() { }
+                });
+                copyBytes(scan, null);
+                JSONObject source = retainDocument(r, uri)
+                        ? localBinding(uri, digest) : object("readOnly", true);
+                deliver(r.id, name, state, null, source);
+            }
+        }
+    }
+
+    private void saveDocument(Request r, Uri uri) throws Exception {
+        boolean current = r.action.equals("save-current");
+        boolean pickedExisting = r.action.equals("save-to-existing");
+        boolean replace = current || pickedExisting;
+        String state = r.payload;
+        String expectedHash = "";
+        if (current) {
+            JSONObject input = new JSONObject(r.payload);
+            JSONObject source = input.getJSONObject("source");
+            uri = Uri.parse(source.getString("uri"));
+            expectedHash = source.getString("sha256");
+            state = input.getJSONObject("state").toString();
+        }
+        if (replace) {
+            if (!parallelName(displayName(uri, ""))) throw new Problem("Выберите существующий файл .parallel.");
+            if (!(current ? hasDocumentAccess(uri) : retainDocument(r, uri))) {
+                throw new Problem("Android не разрешает обновить этот файл. Выберите доступный файл или сохраните копию.");
+            }
+        }
+        verifySize(state);
+        File prepared = File.createTempFile("schedule-", ".parallel", getCacheDir());
+        File backup = null;
+        try {
+            MessageDigest written = MessageDigest.getInstance("SHA-256");
+            try (OutputStream out = new DigestOutputStream(
+                    new BufferedOutputStream(new FileOutputStream(prepared)), written)) {
+                writeProject(out, state);
+            }
+            if (prepared.length() > MAX) throw new Problem("Размер файла расписания превышает 64 МБ.");
+            if (replace) {
+                backup = File.createTempFile("original-", ".parallel", getCacheDir());
+                MessageDigest original = MessageDigest.getInstance("SHA-256");
+                try (InputStream raw = getContentResolver().openInputStream(uri);
+                     OutputStream out = new BufferedOutputStream(new FileOutputStream(backup))) {
+                    if (raw == null) throw new IOException();
+                    copyBytes(new DigestInputStream(new Limited(raw, MAX), original), out);
+                }
+                if (current && !expectedHash.equals(digestString(original))) {
+                    throw new Problem("Файл изменился вне «Параллели». Откройте актуальный файл или сохраните отдельную копию.");
+                }
+                if (pickedExisting) {
+                    try (BufferedInputStream in = new BufferedInputStream(new FileInputStream(backup))) {
+                        in.mark(2);
+                        if (in.read() != 'P' || in.read() != 'K') throw new Problem("Выберите существующий файл .parallel.");
+                        in.reset();
+                        readProject(in);
+                    }
+                }
+            }
+            try {
+                writeDocument(uri, prepared);
+            } catch (IOException | RuntimeException failure) {
+                if (backup != null) {
+                    try {
+                        writeDocument(uri, backup);
+                    } catch (IOException | RuntimeException restoreFailure) {
+                        throw new Problem("Не удалось обновить или восстановить выбранный файл. Рабочая копия осталась в «Параллели».");
+                    }
+                }
+                throw failure;
+            }
+            JSONObject source = null;
+            if (replace || r.action.equals("save")) {
+                source = replace || retainDocument(r, uri) ? localBinding(uri, written) : object("readOnly", true);
+            }
+            result(r.id, object("ok", true, "name", displayName(uri, r.name), "local", source));
+        } finally {
+            if (backup != null) backup.delete();
+            prepared.delete();
+        }
+    }
+
+    private void writeDocument(Uri uri, File file) throws IOException {
+        try (InputStream in = new BufferedInputStream(new FileInputStream(file));
+             OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+            if (out == null) throw new IOException();
+            copyBytes(in, out);
+        }
+    }
+
+    private static void copyBytes(InputStream in, OutputStream out) throws IOException {
+        byte[] buffer = new byte[32768];
+        int n;
+        while ((n = in.read(buffer)) != -1) {
+            if (out != null) out.write(buffer, 0, n);
+        }
+    }
+
+    private static String digestString(MessageDigest digest) {
+        return Base64.encodeToString(digest.digest(), Base64.NO_WRAP);
+    }
+
+    private static JSONObject localBinding(Uri uri, MessageDigest digest) {
+        return object("uri", uri.toString(), "sha256", digestString(digest));
     }
 
     private static final class Problem extends IOException {
@@ -413,13 +567,17 @@ public final class MainActivity extends Activity {
     private void deliver(String id, String name, Transfer data) { deliver(id, name, data, null); }
 
     private void deliver(String id, String name, Transfer data, JSONObject ref) {
+        deliver(id, name, data, ref, null);
+    }
+
+    private void deliver(String id, String name, Transfer data, JSONObject ref, JSONObject local) {
         String token = UUID.randomUUID().toString();
         synchronized (transfers) {
             if (destroyed) return;
             while (transfers.size() >= 2) transfers.remove(transfers.keySet().iterator().next());
             transfers.put(token, data);
         }
-        result(id, object("ok", true, "name", name, "token", token, "length", data.length, "ref", ref));
+        result(id, object("ok", true, "name", name, "token", token, "length", data.length, "ref", ref, "local", local));
     }
 
     private static Transfer readProject(InputStream raw) throws IOException, JSONException {
