@@ -299,7 +299,10 @@ final class YandexDrive {
         for (int offset = 0; offset < 100000; offset += 200) {
             JSONObject result = api(account, "GET", "", "path", folder, "offset", Integer.toString(offset),
                     "limit", "200", "fields", "_embedded.items.name,_embedded.items.type,_embedded.items.created,_embedded.items.modified");
-            JSONArray page = result.getJSONObject("_embedded").getJSONArray("items");
+            JSONObject embedded = result.optJSONObject("_embedded");
+            if (embedded == null) throw new Failure("Яндекс Диск не вернул содержимое папки.");
+            JSONArray page = embedded.optJSONArray("items");
+            if (page == null) return items;
             for (int i = 0; i < page.length(); i++) items.add(page.getJSONObject(i));
             if (page.length() < 200) return items;
         }
@@ -382,7 +385,11 @@ final class YandexDrive {
         for (int i = 0; i < 6; i++) {
             try {
                 JSONObject stored = api(current, "GET", "", "path", path, "fields", "type,size,sha256");
-                if (stored.optLong("size", -1) != raw.length || !expected.equalsIgnoreCase(stored.optString("sha256")))
+                String checksum = stored.optString("sha256");
+                if (!"file".equals(stored.optString("type")) || stored.optLong("size", -1) != raw.length)
+                    throw new Failure("Яндекс Диск вернул другой размер файла.");
+                if (checksum.isEmpty()) checksum = hex(sha256(transfer(current, path, "GET", null)));
+                if (!expected.equalsIgnoreCase(checksum))
                     throw new Failure("Яндекс Диск вернул другую контрольную сумму файла.");
                 JSONObject result = reference(project, file);
                 try {
@@ -409,8 +416,9 @@ final class YandexDrive {
 
     private static byte[] transfer(JSONObject account, String path, String method, byte[] raw) throws Exception {
         boolean upload = "PUT".equals(method);
-        JSONObject response = api(account, "GET", upload ? "/upload" : "/download",
-                "path", path, "overwrite", "false");
+        JSONObject response = upload
+                ? api(account, "GET", "/upload", "path", path, "overwrite", "false")
+                : api(account, "GET", "/download", "path", path);
         String reportedMethod = response.optString("method");
         if (!reportedMethod.isEmpty() && !method.equalsIgnoreCase(reportedMethod))
             throw new Failure("Яндекс Диск вернул неверный способ передачи.");

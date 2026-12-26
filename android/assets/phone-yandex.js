@@ -16,8 +16,8 @@
  async function saveCloud(name,ref){
   await projectFlush();
   const state=stateData(),serialized=JSON.stringify(state);
-  const saved=await call('save',{name,ref,state:serialized});
   const hash=await contentHash(state);
+  const saved=await call('save',{name,ref,state:serialized});
   const changed=serialized!==JSON.stringify(stateData());
   const cloud={...saved.ref,baseHash:hash};
   await files.persistCopy(name+'.parallel',stateData(),cloud);
