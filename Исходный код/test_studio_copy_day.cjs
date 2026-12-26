@@ -69,4 +69,13 @@ assert.throws(()=>DayCopy.plan(db,'2026-11-18',to),/нет размещённы�
 const recurringShift={...db,lessons:[current],baseSchedule:{week:to,lessons:[{...current,date:'2026-11-24'}]},extraLessons:[lesson('dated-only',to,2,'b')],overrides:{}};
 assert.deepEqual(Engine.effectiveBetween(recurringShift,to,to).map(l=>l.id),['dated-only'],
  'A manual dated addition must not be moved by a recurring template');
+const substituted={...db,overrides:{...db.overrides,share:{substitutedTeacherId:'c',substitutionReason:'Больничный'}}};
+const copied=DayCopy.plan(substituted,from,to);
+const copiedState={...substituted,...copied};
+assert.equal(Engine.replacementRows(copiedState,to,to).length,0);
+const legacyCopies=copied.extraLessons.map(row=>row.classId==='b'?{...row,substitutedTeacherId:'c',substitutionReason:'Больничный'}:row);
+const legacyState={...copiedState,extraLessons:legacyCopies};
+legacyState.history=[ProjectModel.historyEntry('Скопировано расписание 16 ноября на 23 ноября',substituted,legacyState)];
+assert.equal(Engine.replacementRows(legacyState,to,to).length,0,'Old copied dates are identified by their saved history');
+assert.equal(Engine.replacementRows(legacyState,from,from).length,1,'The original substitute still counts on its own date');
 console.log('Date copy preserves both source and base, replaces only destination, retains pairs and approved shares, and supports undo/redo');

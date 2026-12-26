@@ -250,7 +250,7 @@ function studioConfirm(label,raw,carryId=null,{roomOnly=false,transferRoom=false
    studioApply(label,studioCheck(joint.patches,raw).patches,issues.length>0,carryId,roomEdit);
   }
  },{room:'displace',text:'Переназначить с вытеснением',class:'primary',action:save}]:[
-  {text:'Не размещать',action:studioClosePopup},{text:'Игнорировать конфликт и разместить',class:'primary',action:save}
+  {text:'Не размещать',class:window.ParallelAndroid?'primary':'',action:studioClosePopup},{text:'Игнорировать конфликт и разместить',class:window.ParallelAndroid?'danger':'primary',action:save}
  ];
  studioPopup('Конфликт',`<ul>${notes.slice(0,4).map(n=>`<li>${h(n)}</li>`).join('')}</ul>${roomConflicts.length?`<p>При вытеснении кабинет будет снят с уроков (${proposal.cleared.length}).</p>`:''}${occupied.length?`<small>${occupied.slice(0,3).map(l=>h(lookup('classes',l.classId)?.name+' · '+studioSubject(l)+' · '+days[SM.day(l.date)]+' '+l.slot)).join('<br>')}</small>`:''}`,actions);
 }
@@ -415,7 +415,7 @@ function studioFreeRooms(rows,d,slot,teacherId=null){
 renderSchedule=function(){
  mode='week';compact=true;grade='all';classFilter='';
  const week=studioPeriod==='base'?SM.anchor(db):monday(date);
- const weekDates=Array.from({length:5},(_,i)=>E.addDays(week,i));studioDates=studioAxis==='teachers'&&studioTeacherSpan==='day'?[studioPeriod==='weeks'?date:weekDates[Math.max(0,Math.min(4,studioTeacherDay-1))]]:weekDates;
+ const weekDates=Array.from({length:5},(_,i)=>E.addDays(week,i));studioDates=window.parallelPhoneDates?.(weekDates) ?? (studioAxis==='teachers'&&studioTeacherSpan==='day'?[studioPeriod==='weeks'?date:weekDates[Math.max(0,Math.min(4,studioTeacherDay-1))]]:weekDates);
  studioWork=studioContext();
  const periodRows=(studioPeriod==='base'?E.effective(studioWork):E.effectiveBetween(studioWork,studioDates[0],studioDates.at(-1))).filter(l=>studioDates.includes(l.date));
  const categorized=studioReserveActive();
@@ -436,7 +436,7 @@ renderSchedule=function(){
  const bottom=current.filter(l=>l.parked&&l.parkingArea!=='side'&&passesFocus(l));
  const rows=visible.filter(l=>!l.parked&&!l.suspended),roomRows=current.filter(l=>!l.parked&&!l.suspended);studioRoomRows=roomRows;
  const type=studioAxis==='general'?'classes':studioAxis,key=type==='classes'?'classId':type==='teachers'?'teacherId':'roomId';
- studioEntities=type==='classes'?selected():db[type].filter(e=>visible.some(l=>l[key]===e.id));
+ studioEntities=type==='classes'?selected():db[type].filter(e=>type==='teachers'&&window.parallelPhoneDates&&!focused||visible.some(l=>l[key]===e.id));
  studioSlots=Math.max(8,...visible.map(l=>l.slot));
  const index=new Map();
  studioTeacherMaxParts=1;

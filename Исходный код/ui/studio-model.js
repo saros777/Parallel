@@ -13,6 +13,16 @@
   if(db.baseSchedule)return db.baseSchedule.lessons.map(l=>({...l}));
   const w=anchor(db),end=add(w,6);return db.lessons.filter(l=>l.date>=w&&l.date<=end).map(l=>({...l,roomMode:l.roomMode||'auto'}));
  }
+ function datedTemplate(lesson){
+  const row={...lesson};
+  // A base timetable names the regular teacher. Replacement metadata must
+  // only travel with a dated record or override, never a recurring template.
+  delete row.substitutedTeacherId;
+  delete row.substitutionReason;
+  delete row.replacementTeacherId;
+  delete row.replacementMethod;
+  return row;
+ }
  function expand(db,start=null,end=null){
   const holidays=new Set((db.calendar||[]).filter(c=>c.isHoliday).map(c=>c.classId+'|'+c.date));
   let rows=[...db.lessons];
@@ -29,7 +39,7 @@
     const t=changes.get(signature(l));if(!t)return l;
     const source=sourceById.get(t.id);if(!source)return l;
     const delta=Math.round((Date.parse(t.date)-Date.parse(source.date))/86400000);
-    const targetDate=add(l.date,delta);return {...l,...t,id:l.id,date:targetDate,...(holidays.has(l.classId+'|'+targetDate)?{cancelled:true,baseHoliday:true}:{})};
+    const targetDate=add(l.date,delta);return {...l,...datedTemplate(t),id:l.id,date:targetDate,...(holidays.has(l.classId+'|'+targetDate)?{cancelled:true,baseHoliday:true}:{})};
    });
    const dates=new Map(),sourceClasses=new Set();for(const l of db.lessons){sourceClasses.add(l.classId);if(start&&end&&(l.date<start||l.date>end))continue;if(!dates.has(l.classId))dates.set(l.classId,new Set());dates.get(l.classId).add(l.date)}
    // New projects store weekly templates, not thousands of generated annual rows.
@@ -52,14 +62,23 @@
    }
    for(const t of base.lessons.filter(l=>!originals.has(l.id)))for(const d of [...(dates.get(t.classId)||[]),...(movedOrigins.get(t.id)||[])]){
     if(day(d)!==day(t.date)||holidays.has(t.classId+'|'+d))continue;
-    rows.push({...t,id:t.id+'@'+d,date:d});
+    rows.push({...datedTemplate(t),id:t.id+'@'+d,date:d});
    }
   }else if(start&&end)rows=rows.filter(l=>(l.date>=start&&l.date<=end)||(db.overrides?.[l.id]?.date>=start&&db.overrides[l.id].date<=end));
   // Recurring templates can move or replace original lessons. Dated additions
   // keep their own coordinates, even when they have the same class and slot.
   const extras=(db.extraLessons||[]).filter(l=>!start||!end||
    (l.date>=start&&l.date<=end)||(db.overrides?.[l.id]?.date>=start&&db.overrides[l.id].date<=end));
-  rows.push(...extras);
+  const copied=new Set();
+  if(extras.some(row=>row.substitutedTeacherId||row.substitutionReason)){
+   for(const entry of db.history||[]){
+    if(!entry.label?.startsWith('Скопировано расписание '))continue;
+    for(const change of entry.changes||[]){
+     if(change.key==='extraLessons'&&!change.before&&change.after)copied.add(change.id);
+    }
+   }
+  }
+  rows.push(...extras.map(row=>copied.has(row.id)?datedTemplate(row):row));
   const courses=new Map((db.courses||[]).filter(c=>c.studioEdited).map(c=>[c.id,c]));
   return rows.map(l=>{const c=courses.get(l.courseId);return c?{...l,subjectId:c.subjectId,teacherId:c.teacherId,classId:c.classId,groupId:c.groupId||null,groupName:c.groupName||null}:l});
  }

@@ -50,10 +50,12 @@ public final class MainActivity extends Activity {
     private WebView web;
     private Request pending;
     private AtomicFile recovery;
+    private YandexDrive drive;
     private volatile boolean destroyed;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        drive = new YandexDrive(this);
         recovery = new AtomicFile(new File(getFilesDir(), "working-copy"));
         web = new WebView(this);
         WebSettings settings = web.getSettings();
@@ -159,6 +161,10 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void request(String id, String action, String name, String payload) {
             if (destroyed || id == null || action == null || payload == null) return;
             Request r = new Request(id, action, name, payload);
+            if (action.startsWith("drive-")) {
+                STORAGE.execute(() -> driveRequest(r));
+                return;
+            }
             switch (action) {
                 case "load":
                 case "persist":
@@ -237,6 +243,65 @@ public final class MainActivity extends Activity {
             if (c != null && c.moveToFirst() && !c.isNull(0)) return cleanName(c.getString(0));
         } catch (RuntimeException ignored) { }
         return fallback;
+    }
+
+    private void driveRequest(Request r) {
+        try {
+            switch (r.action) {
+                case "drive-status":
+                    result(r.id, drive.status());
+                    return;
+                case "drive-login":
+                    drive.signIn(new JSONObject(r.payload), address -> runOnUiThread(() -> {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address)).addCategory(Intent.CATEGORY_BROWSABLE));
+                        } catch (RuntimeException unavailable) {
+                            STORAGE.execute(drive::signOut);
+                            error(r.id, "Не удалось открыть браузер для входа в Яндекс ID.");
+                            return;
+                        }
+                        result(r.id, object("ok", true));
+                    }), STORAGE);
+                    return;
+                case "drive-logout":
+                    drive.signOut();
+                    break;
+                case "drive-projects":
+                    result(r.id, object("ok", true, "items", drive.projects()));
+                    return;
+                case "drive-versions":
+                    result(r.id, object("ok", true, "items", drive.versions(r.payload)));
+                    return;
+                case "drive-latest":
+                    result(r.id, object("ok", true, "version", drive.newest(new JSONObject(r.payload))));
+                    return;
+                case "drive-open": {
+                    JSONObject choice = new JSONObject(r.payload);
+                    JSONObject ref = drive.reference(choice.getString("name"), choice.getString("version"));
+                    byte[] raw = drive.download(ref);
+                    deliver(r.id, ref.getString("name") + ".parallel", readProject(new ByteArrayInputStream(raw)), ref);
+                    return;
+                }
+                case "drive-save": {
+                    JSONObject args = new JSONObject(r.payload);
+                    String state = args.getString("state");
+                    verifySize(state);
+                    ByteArrayOutputStream raw = new ByteArrayOutputStream();
+                    writeProject(raw, state);
+                    JSONObject ref = drive.save(args.getString("name"), args.optJSONObject("ref"), raw.toByteArray());
+                    result(r.id, object("ok", true, "ref", ref));
+                    return;
+                }
+                default:
+                    error(r.id, "Команда Яндекс Диска недоступна.");
+                    return;
+            }
+            result(r.id, object("ok", true));
+        } catch (YandexDrive.Failure | Problem failure) {
+            error(r.id, failure.getMessage());
+        } catch (Exception failure) {
+            error(r.id, "Не удалось завершить операцию с Яндекс Диском. Проверьте сеть и попробуйте снова.");
+        }
     }
 
     private void process(Request r, Uri uri) {
@@ -345,14 +410,16 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void deliver(String id, String name, Transfer data) {
+    private void deliver(String id, String name, Transfer data) { deliver(id, name, data, null); }
+
+    private void deliver(String id, String name, Transfer data, JSONObject ref) {
         String token = UUID.randomUUID().toString();
         synchronized (transfers) {
             if (destroyed) return;
             while (transfers.size() >= 2) transfers.remove(transfers.keySet().iterator().next());
             transfers.put(token, data);
         }
-        result(id, object("ok", true, "name", name, "token", token, "length", data.length));
+        result(id, object("ok", true, "name", name, "token", token, "length", data.length, "ref", ref));
     }
 
     private static Transfer readProject(InputStream raw) throws IOException, JSONException {

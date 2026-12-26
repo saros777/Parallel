@@ -83,3 +83,76 @@
   .studio-page .studio-meta,.studio-page #studio-hint { display:none; }
  }
 }
+
+@media screen {
+ .studio-page #content { padding:2px 5px 46px; }
+ .studio-page .studio-meta { display:none!important; }
+ .studio-page .studio-toolbar { height:0; overflow:visible; gap:0; }
+ .studio-page .studio-toolbar > :not(.studio-toolbar-actions) { display:none!important; }
+ .studio-page .studio-toolbar .studio-toolbar-actions { padding:3px 5px; }
+ .studio-page .studio-toolbar .studio-toolbar-actions button { min-height:36px; }
+ .studio-page #message:not([hidden]) {
+  position:static; max-width:none; width:auto; margin:0 0 2px; padding:3px 6px; line-height:1.25;
+ }
+ .phone-tools {
+  display:flex; flex-wrap:wrap; align-items:center; gap:4px; position:relative; padding-bottom:3px;
+ }
+ .phone-tools :is(button,select,input) { min-height:33px; min-width:0; font-size:12px; padding:3px 6px; }
+ .phone-tools #phone-more { font-size:17px; min-width:28px; }
+ .phone-tools #phone-axis { width:76px; padding-left:3px; padding-right:3px; }
+ .phone-date { display:flex; align-items:center; gap:2px; flex:none; }
+ .phone-date input,.phone-date select { width:102px; }
+ .phone-date button { min-width:19px; padding-inline:3px; }
+ .phone-range { font-size:10px; color:var(--muted); margin-left:5px; }
+ .phone-options:not([hidden]) {
+  display:grid; gap:4px; position:absolute; top:100%; right:0; z-index:22;
+  width:min(100%,218px); padding:6px; border:1px solid var(--line); border-radius:6px; background:var(--surface);
+  box-shadow:0 5px 15px #132b4524;
+ }
+ .phone-selection:not([hidden]) {
+  display:flex; align-items:center; justify-content:space-between; gap:6px; padding:1px 5px;
+  font-size:11px; color:var(--text); background:var(--surface);
+ }
+ .phone-selection span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+ .phone-selection button { min-height:31px; padding:2px 6px; font-size:11px; flex:none; }
+ #studio-workspace .studio-matrix {
+  --column-track:var(--phone-column,38px)!important;
+  --entity-width:var(--phone-entity,50px)!important;
+  --footer-height:var(--phone-footer,20px)!important;
+  display:grid;
+  grid-template-columns:var(--entity-width) repeat(var(--columns),var(--column-track));
+  grid-template-rows:var(--phone-head,20px) var(--phone-head,20px) repeat(var(--phone-rows),var(--phone-row,20px)) var(--footer-height)!important;
+  flex:none;
+ }
+ #studio-workspace .studio-matrix thead th {
+  position:sticky; top:0; z-index:4; background:var(--surface); font-size:11px; padding:1px 2px;
+ }
+ #studio-workspace .studio-matrix thead tr:nth-child(2) th { top:var(--phone-head,20px)!important; }
+ #studio-workspace .studio-matrix thead tr:first-child th:first-child { z-index:6; left:0; }
+ #studio-workspace .studio-matrix tbody th {
+  position:sticky; left:0; z-index:2; font-size:clamp(9px,var(--phone-font,11px),12px); padding:0 3px;
+ }
+ #studio-workspace .studio-matrix .studio-stack > .studio-card.lesson {
+  font-size:clamp(7px,min(var(--phone-font),calc(91cqh / var(--stack-rows,1)),calc((100cqw / var(--stack-columns,1) - 1px) / var(--text-em,1.8))),14px)!important;
+  line-height:1; padding:0 1px!important; min-height:0!important; border-radius:0;
+ }
+ body[data-phone-size="fit"] #studio-workspace .studio-card .studio-room-chip { display:none; }
+ body[data-phone-size="fit"] #studio-workspace .studio-matrix tfoot { display:none; }
+ .cover-workspace .cover-pane { max-height:none; }
+ .cover-workspace .cover-pane .pane-content { overflow:visible; }
+ #cover-lessons { scroll-margin-top:6px; }
+ #cover-ledger .pane-content { overflow-x:auto; }
+ .phone-cloud { display:grid; gap:8px; }
+ .phone-cloud p { margin:0; }
+ .phone-cloud .field { min-width:0; }
+ @media (orientation:landscape) and (max-height:560px) {
+  body.studio-page .sidebar,body.studio-page .sidebar nav,body.studio-page .sidebar nav .nav-button {
+   height:30px!important; min-height:30px;
+  }
+  body.studio-page .topbar { min-height:29px; padding:1px 6px; }
+  body.studio-page .topbar .top-actions button { min-height:27px; font-size:11px; }
+  .studio-page .studio-toolbar .studio-toolbar-actions button { min-height:29px; }
+  .studio-page #content { padding-bottom:35px; }
+  .phone-tools :is(button,select,input) { min-height:28px; }
+ }
+}

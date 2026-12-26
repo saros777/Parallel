@@ -11,5 +11,5 @@ for script in ["native", "desktop-bridge", "project-yandex"]:
     assert removed == 1, script
     (assets / (script + ".js")).unlink()
 html = html.replace("</head>", '<link rel="stylesheet" href="mobile.css"></head>')
-html = html.replace("</body>", '<script src="mobile.js"></script></body>')
+html = html.replace("</body>", '<script src="mobile.js"></script><script src="phone-layout.js"></script><script src="phone-yandex.js"></script></body>')
 entry.write_text(html, encoding="utf-8")

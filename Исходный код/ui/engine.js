@@ -169,13 +169,14 @@ function teachingAssignments(db){
   ?(db.courses||[]).filter(c=>!c.cancelled&&(c.weeklyHours==null||Number(c.weeklyHours)>0))
   :[...(db.teacherSubjects||[]),...db.lessons.filter(l=>!l.cancelled)];
 }
-function replacementLesson(lesson,teacherId,db){
+function replacementLesson(lesson,teacherId,db,method="manual"){
  const original=lesson.substitutedTeacherId||lesson.teacherId;
- return {...lesson,teacherId,substitutedTeacherId:original,roomMode:'auto',roomShares:[],
+ return {...lesson,teacherId,substitutedTeacherId:original,replacementTeacherId:teacherId,replacementMethod:method,roomMode:'auto',roomShares:[],
   cancelled:false,cancelReason:null,absenceId:null,parked:false,parkingArea:null,reserveCategory:null,suspended:false,
   substitutionReason:absenceFor({...lesson,parked:false},db)?.reason||lesson.substitutionReason||'Замена вручную'};
 }
 function replacementOriginal(lesson,source){
+ if(lesson.replacementTeacherId&&lesson.replacementTeacherId!==lesson.teacherId)return null;
  return lesson.substitutedTeacherId||(lesson.substitutionReason&&source?.teacherId)||null;
 }
 function activeReplacement(lesson,original){
@@ -199,7 +200,7 @@ function replacementRows(db,start,end){
  const originals=new Map(source.map(l=>[l.id,l]));
  return effectiveRows(db,start,end,source).flatMap(lesson=>{
   const original=replacementOriginal(lesson,originals.get(lesson.id));
-  return activeReplacement(lesson,original)?[{lesson,original}]:[];
+  return activeReplacement(lesson,original)&&!classAbsenceFor(lesson,db)?[{lesson,original}]:[];
  });
 }
 function replacementAvailability(lesson,db,rows){
@@ -458,7 +459,7 @@ function optimize(db,date,options={}){
   !c.busy&&(c.subject||options.allowRelated!==false)&&
   !exceedsDailyLimit(c.teacher,date,[...original,replacementLesson(l,c.teacher.id,work)]))]));
  affected.sort((a,b)=>choices.get(a.id).length-choices.get(b.id).length);
- const replace=(l,c)=>({id:l.id,before:l,after:replacementLesson(l,c.teacher.id,work)});
+ const replace=(l,c)=>({id:l.id,before:l,after:replacementLesson(l,c.teacher.id,work,"automatic")});
  function replacements(l){
   for(const candidate of choices.get(l.id)){
    const patch=replace(l,candidate);

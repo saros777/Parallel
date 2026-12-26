@@ -2,7 +2,7 @@
    reads or writes user documents. The shared editor still owns scheduling. */
 (()=>{
  const bridge=window.ParallelAndroid, pending=new Map();
- let serial=0, savedName='', blank=false;
+ let serial=0, savedName='', blank=false, cloudRef=null;
  window.parallelAndroidResult=(id,result)=>{
   const task=pending.get(id);
   if(!task)return;
@@ -18,7 +18,7 @@
    catch(error){pending.delete(id);reject(error)}
   });
  }
- function read(result){
+ function readDocument(result){
   const parts=[];
   try{
    for(let pos=0;pos<result.length;){
@@ -26,10 +26,31 @@
     if(!chunk)throw Error('Не удалось прочитать файл полностью.');
     parts.push(chunk);pos+=chunk.length;
    }
-   const parsed=JSON.parse(parts.join(''));
-   return parsed?.state?.meta?parsed.state:parsed;
+   return JSON.parse(parts.join(''));
   }finally{bridge.release(result.token)}
  }
+ function read(result){
+  const parsed=readDocument(result);
+  return parsed?.state?.meta?parsed.state:parsed;
+ }
+ async function persistCopy(name,state,ref){
+  await request('persist',name,JSON.stringify(ref?{state,cloud:ref}:state));
+  savedName=name;
+  cloudRef=ref;
+ }
+ window.parallelPhoneFiles={
+  request,read,persistCopy,
+  cloud:()=>cloudRef,
+  async openCloud(file,state,ref){
+   await persistCopy(file.name,state,ref);
+   projectAdopt(state,{name:file.name,cloud:true,cloudProject:ref.name,modified:false});
+  }
+ };
+ const adopt=projectAdopt;
+ projectAdopt=function(next,info){
+  if(!info?.cloud)cloudRef=null;
+  adopt(next,info);
+ };
  function emptyProject(){
   const today=new Date(),year=today.getFullYear()-(today.getMonth()<8?1:0);
   const project=PM.newProject(null,'Расписание',year+'-'+(year+1),false);
@@ -43,14 +64,15 @@
   if(init.method==='PUT'){
    const {state}=JSON.parse(init.body);
    const name=projectInfo?.name||savedName||'Расписание.parallel';
-   await request('persist',name,JSON.stringify(state));
-   savedName=name;
+   await persistCopy(name,state,cloudRef);
    return Response.json({revision:revision+1});
   }
   const stored=await request('load');
   blank=!stored.token;
   savedName=stored.name||'Расписание.parallel';
-  return Response.json({revision:0,updated:new Date(),state:blank?emptyProject():read(stored)});
+  const loaded=blank?emptyProject():readDocument(stored);
+  if(loaded?.state?.meta)cloudRef=loaded.cloud||null;
+  return Response.json({revision:0,updated:new Date(),state:loaded.state?.meta?loaded.state:loaded});
  };
  const docs=name=>(name||'Расписание').replace(/\.(parallel|json)$/i,'')+'.parallel';
  projectOpen=async()=>projectTask(async()=>{
@@ -61,10 +83,9 @@
    if(file.cancelled)return;
    const state=normalize(read(file));
    const name=docs(file.name);
-   await request('persist',name,JSON.stringify(state));
-   savedName=name;
+   await persistCopy(name,state,null);
    projectAdopt(state,{name,modified:false});
-   message('Открыто · '+name);
+   message('');
   }catch(error){message('Не удалось открыть расписание. '+error.message)}
  });
  projectSaveInternal=async()=>{
@@ -75,9 +96,9 @@
    const file=await request('save',name,snapshot);
    if(file.cancelled)return false;
    savedName=file.name||name;
-   projectSetInfo({name:savedName,modified:false});
-   await request('persist',savedName,snapshot);
-   message('Файл сохранён · '+savedName);
+   projectSetInfo({name:savedName,cloud:!!cloudRef,cloudProject:cloudRef?.name,modified:!!cloudRef&&projectModified});
+   await persistCopy(savedName,db,cloudRef);
+   message('Файл сохранён');
    return true;
   }catch(error){message('Не удалось завершить сохранение. '+error.message);return false}
  };
@@ -113,7 +134,7 @@
  renderStatus=function(){
   originalStatus();
   if(!loading&&connected&&!saving&&!dirty&&!saveError){
-   $('#save-state').textContent=projectModified?'Копия на телефоне':'На телефоне';
+   $('#save-state').textContent=cloudRef?(projectModified?'Копия на телефоне':'Яндекс Диск'):projectModified?'Копия на телефоне':'На телефоне';
   }
  };
  titles.data=['Файлы','Расписание на телефоне'];
@@ -126,12 +147,13 @@
    <h2>${h(projectInfo?.name||'Расписание')}</h2>
    <p>${db.classes.length} классов · ${db.teachers.length} учителей</p>
    <div class="project-actions"><button id="phone-open" class="primary">Открыть файл</button>
-   <button id="phone-save">Сохранить копию</button><button id="phone-new">Новое расписание</button></div>
+   <button id="phone-save">Сохранить копию в файл</button><button id="phone-drive">Яндекс Диск</button><button id="phone-new">Новое расписание</button></div>
    <p>Правки автоматически остаются на телефоне. Перед удалением приложения сохраните файл в отдельную папку.</p>
-   <p>Для переноса с компьютера выберите файл .parallel в приложении «Файлы». Чтобы вернуть изменения на ПК, нажмите «Сохранить» и выберите папку. Автоматической синхронизации с Яндекс Диском на телефоне нет.</p>
-   <small>Параллель · Android · 5.4.48</small></section>`;
+   <p>Для переноса с компьютера выберите файл .parallel в приложении «Файлы». Чтобы вернуть изменения на ПК, нажмите «Сохранить» и выберите папку. Для синхронизации используйте «Яндекс Диск».</p>
+   <small>Параллель · Android · 5.4.49</small></section>`;
   $('#phone-open').onclick=()=>projectOpen();
-  $('#phone-save').onclick=()=>projectSave();
+  $('#phone-save').onclick=()=>projectSave(true);
+  $('#phone-drive').onclick=()=>window.parallelOpenDrive();
   $('#phone-new').onclick=()=>projectNew();
  };
  const previousRender=render;
@@ -140,15 +162,6 @@
   $('#page-description').textContent=route==='data'?'Рабочая копия и перенос между устройствами':$('#page-description').textContent;
   if(route!=='schedule'){delete document.body.dataset.drawer;return}
   $('.studio-matrix')?.style.setProperty('--phone-rows',Math.max(1,studioEntities.length));
-  const grid=$('.studio-grid');
-  if(grid&&grid.dataset.focusDate!==date){
-   grid.dataset.focusDate=date;
-   requestAnimationFrame(()=>{
-    const first=grid.querySelector('[data-col-head="'+date+'|1"]');
-    const corner=grid.querySelector('thead th');
-    if(first&&corner)grid.scrollLeft+=first.getBoundingClientRect().left-corner.getBoundingClientRect().right;
-   });
-  }
   const area=$('.studio-toolbar-actions');
   if(!area||$('#mobile-reserve'))return;
   area.insertAdjacentHTML('beforeend','<button id="mobile-reserve" aria-label="Открыть резерв">Резерв</button>');
@@ -171,7 +184,7 @@
  };
  document.addEventListener('parallel:workspace-ready',async()=>{
   if(!await window.parallelProjectReady)return;
-  projectSetInfo({name:savedName,modified:!blank});
+  projectSetInfo({name:savedName,cloud:!!cloudRef,cloudProject:cloudRef?.name,modified:!blank&&!cloudRef});
   if(blank){
    setRoute('data');
    $('#page-title').textContent='Параллель';

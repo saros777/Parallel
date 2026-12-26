@@ -106,4 +106,19 @@ const journal={...recurring,meta:{academicYear:'2026-2027'},overrides:{
 }};
 assert.deepEqual(E.replacementRows(journal,'2026-10-01','2026-10-01').map(x=>[x.lesson.id,x.original]),[['base@2026-09-28','absent']]);
 assert.deepEqual(E.replacementRows(journal,null,null).map(x=>x.lesson.id).sort(),['base@2026-09-21','base@2026-09-28']);
+const legacyTemplate={...journal,overrides:{},baseSchedule:{
+ ...journal.baseSchedule,
+ lessons:journal.baseSchedule.lessons.map(row=>({...row,teacherId:'same',substitutedTeacherId:'absent',substitutionReason:'Больничный'}))
+}};
+assert.deepEqual(E.replacementRows(legacyTemplate,null,null),[],
+ 'A recurring timetable change must not print as a series of dated substitutions');
+const datedReport={...journal,overrides:{
+ 'base@2026-09-21':{teacherId:'same',substitutedTeacherId:'absent',replacementTeacherId:'same',replacementMethod:'automatic'},
+ 'base@2026-09-28':{teacherId:'related',substitutedTeacherId:'absent',replacementTeacherId:'same',replacementMethod:'automatic'}
+}};
+assert.deepEqual(E.replacementRows(datedReport,null,null).map(x=>x.lesson.date),['2026-09-21'],
+ 'Replacing the active teacher by an unrelated edit supersedes an old substitution');
+const classAbsent={...datedReport,absences:[{classId:l.classId,date:'2026-09-21'}]};
+assert.equal(E.replacementRows(classAbsent,null,null).length,0,
+ 'A class that is absent cannot have a printed replacement');
 console.log('Profile mapping, empty lanes, shared lessons, subject-only replacements, absences and optimizer: passed');
