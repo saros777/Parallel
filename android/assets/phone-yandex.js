@@ -239,11 +239,13 @@
  };
 
  async function refreshCloud(){
-  if(refreshing||waiting||projectBusy||$('#dialog').open||dirty||saving)return false;
+  if(refreshing||waiting||projectBusy||$('#dialog').open)return false;
   const cloud=files.cloud();
   if(!cloud&&!files.empty())return false;
   refreshing=true;
   try{
+   await projectFlush();
+   if(projectBusy||$('#dialog').open||files.cloud()!==cloud)return false;
    const info=projectInfo,serial=projectSerial;
    const unchanged=()=>files.cloud()===cloud&&info===projectInfo&&serial===projectSerial&&!projectBusy&&!$('#dialog').open&&!dirty&&!saving;
    const hash=cloud?await contentHash(stateData()):'';
@@ -262,7 +264,6 @@
     if(!projectModified)projectSetInfo({...projectInfo,modified:true});
     return false;
    }
-   if(!cloud&&projectModified)return false;
    const status=await call('status');
    if(!unchanged()||!status.connected)return false;
    const {ref}=await call('latest',{ref:cloud});

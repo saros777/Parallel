@@ -196,9 +196,11 @@ let yandexResumeRunning=false;
 async function resumeYandexProject(loginDialog=null){
  const native=projectNative();
  const dialog=$('#dialog'),sameDialog=()=>loginDialog?loginDialog.isConnected&&dialog.open:!dialog.open;
- if(!native?.ResumeYandexProject||yandexResumeRunning||projectBusy||window.parallelClosing||dirty||saving||!sameDialog())return false;
+ if(!native?.ResumeYandexProject||yandexResumeRunning||projectBusy||window.parallelClosing||!sameDialog())return false;
  yandexResumeRunning=true;
  try{
+  await projectFlush();
+  if(projectBusy||!sameDialog())return false;
   if(loginDialog)$('#yandex-status').textContent='Проверяю последнюю версию на Яндекс Диске…';
   let infoAtStart=projectInfo;
   const serial=projectSerial;

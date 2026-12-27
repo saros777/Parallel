@@ -34,7 +34,7 @@
   return parsed?.state?.meta?parsed.state:parsed;
  }
  async function persistCopy(name,state,ref,source=null,modified=projectModified,chooseTarget=false){
-  await request('persist',name,JSON.stringify({state,cloud:ref,local:source,modified,chooseTarget,empty:blank&&!ref&&!source&&!modified}));
+  await request('persist',name,JSON.stringify({state,cloud:ref,local:source,modified,chooseTarget,empty:blank&&!ref&&!source&&emptyContent(state)}));
   savedName=name;
   cloudRef=ref;
   localRef=source;
@@ -44,7 +44,7 @@
  window.parallelPhoneFiles={
   request,read,persistCopy,
   cloud:()=>cloudRef,
-  empty:()=>blank&&!localRef&&!cloudRef,
+  empty:()=>blank&&!localRef&&!cloudRef&&emptyContent(db),
   async openCloud(file,state,ref){
    await persistCopy(file.name,state,ref,null,false);
    projectAdopt(state,phoneProjectInfo(file.name,ref,false));
@@ -67,6 +67,15 @@
   project.meta.subjectCatalogRevision=SubjectCatalog.revision;
   project.preferences.studioViewState={period:'weeks',date:new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow'}).format(today)};
   return project;
+ }
+ function emptyContent(state){
+  const meta=state?.meta;
+  if(!meta||meta.projectName!=='Расписание'||meta.school!=='Школа')return false;
+  return Object.entries(state).every(([key,value])=>{
+   if(key==='meta'||key==='preferences')return true;
+   if(key==='baseSchedule')return !value?.lessons?.length;
+   return value==null||typeof value==='object'&&!Object.keys(value).length;
+  });
  }
  const localFetch=window.fetch.bind(window);
  window.fetch=async(input,init={})=>{

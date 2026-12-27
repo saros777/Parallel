@@ -428,6 +428,57 @@ func TestYandexSaveAndResume(t *testing.T) {
 	}
 }
 
+func TestYandexFirstRunIgnoresOnlyViewPreferences(t *testing.T) {
+	service := &fakeYandexDisk{dirs: map[string]bool{}, files: map[string][]byte{}}
+	writer := projectBridge(t)
+	firstRun, err := newDesktopBridge(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pc := range []*DesktopBridge{writer, firstRun} {
+		pc.yandex = yandexConnection{loaded: true, account: cloudTestAccount(), client: &http.Client{Transport: yandexTransport(service.transport)}}
+	}
+	if _, err := writer.SaveYandexCopy("Учебный пример"); err != nil {
+		t.Fatal(err)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(firstRun.store.data.State, &state); err != nil {
+		t.Fatal(err)
+	}
+	state["courses"] = []any{}
+	state["preferences"] = map[string]any{"shownDay": "2026-12-27"}
+	raw, _ := json.Marshal(state)
+	if err := firstRun.replaceProjectState(raw); err != nil {
+		t.Fatal(err)
+	}
+	selected, err := firstRun.ResumeYandexProject()
+	if err != nil || selected.Token == "" {
+		t.Fatal("a preferences autosave blocked first sign-in", err)
+	}
+	if _, err = firstRun.ActivateProject(selected.Token); err != nil {
+		t.Fatal(err)
+	}
+	state = nil
+	if err := json.Unmarshal(firstRun.store.data.State, &state); err != nil {
+		t.Fatal(err)
+	}
+	state["preferences"] = map[string]any{"shownDay": "2026-12-28"}
+	raw, _ = json.Marshal(state)
+	if err := firstRun.replaceProjectState(raw); err != nil {
+		t.Fatal(err)
+	}
+	writerState := bytes.Replace(writer.store.data.State, []byte("Тест"), []byte("Новый учебный пример"), 1)
+	if err := writer.replaceProjectState(writerState); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.SaveProject(false); err != nil {
+		t.Fatal(err)
+	}
+	if resumed, err := firstRun.ResumeYandexProject(); err != nil || resumed.Token == "" {
+		t.Fatal("a view preference blocked a newer cloud revision", err)
+	}
+}
+
 func TestYandexReturningToOlderVersionAndKeepingLocalFile(t *testing.T) {
 	service := &fakeYandexDisk{dirs: map[string]bool{}, files: map[string][]byte{}}
 	a, b := projectBridge(t), projectBridge(t)

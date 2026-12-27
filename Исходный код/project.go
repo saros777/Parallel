@@ -25,6 +25,7 @@ type projectSession struct {
 	Cloud         *yandexDocument `json:"cloud,omitempty"`
 	CloudPending  bool            `json:"cloudPending,omitempty"`
 	CloudConflict bool            `json:"cloudConflict,omitempty"`
+	CloudBaseHash string          `json:"cloudBaseHash,omitempty"`
 	Path          string          `json:"path"`
 	SavedRevision int             `json:"savedRevision"`
 	Recent        []string        `json:"recent"`
@@ -395,6 +396,10 @@ func (b *DesktopBridge) ActivateProject(token string) (ProjectInfo, error) {
 	session := b.projectSession
 	session.Path = p.path
 	session.Cloud = p.cloud
+	session.CloudBaseHash = ""
+	if p.cloud != nil {
+		session.CloudBaseHash = cloudScheduleHash(p.state)
+	}
 	session.CloudPending, session.CloudConflict = false, p.conflict
 	if p.cloud != nil {
 		if err := b.activateYandexProject(p, session); err != nil {
@@ -425,6 +430,7 @@ func (b *DesktopBridge) NewProject(raw string) (ProjectInfo, error) {
 	session := b.projectSession
 	session.Path = ""
 	session.Cloud = nil
+	session.CloudBaseHash = ""
 	session.CloudPending, session.CloudConflict = false, false
 	session.SavedRevision = -1
 	b.store.mu.Lock()
@@ -445,7 +451,7 @@ func (b *DesktopBridge) SaveProject(saveAs bool) (ProjectInfo, error) {
 	defer b.projectMu.Unlock()
 	session := b.projectSession
 	if saveAs {
-		session.Cloud, session.CloudPending, session.CloudConflict = nil, false, false
+		session.Cloud, session.CloudPending, session.CloudConflict, session.CloudBaseHash = nil, false, false, ""
 	}
 	path := session.Path
 	if saveAs || session.Cloud == nil && !strings.EqualFold(filepath.Ext(path), ".parallel") {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -149,7 +150,7 @@ func (b *DesktopBridge) RestoreYandexVersion(name, version string, expectedHeads
 
 func sameCloudWorkspace(a, b projectSession) bool {
 	return a.Cloud == b.Cloud && a.Path == b.Path && a.SavedRevision == b.SavedRevision &&
-		a.CloudPending == b.CloudPending && a.CloudConflict == b.CloudConflict
+		a.CloudPending == b.CloudPending && a.CloudConflict == b.CloudConflict && a.CloudBaseHash == b.CloudBaseHash
 }
 
 func (b *DesktopBridge) RetryYandexSave() (ProjectInfo, error) {
@@ -175,6 +176,38 @@ func (b *DesktopBridge) RetryYandexSave() (ProjectInfo, error) {
 	return b.syncYandexSave(session, raw, snapshot.Revision)
 }
 
+// Preferences and omitted empty collections can change during first render or navigation.
+func cloudScheduleHash(raw json.RawMessage) string {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var content map[string]any
+	if err := dec.Decode(&content); err != nil || content == nil {
+		return ""
+	}
+	delete(content, "preferences")
+	for key, value := range content {
+		list, isList := value.([]any)
+		record, isRecord := value.(map[string]any)
+		if value == nil || isList && len(list) == 0 || isRecord && len(record) == 0 {
+			delete(content, key)
+		}
+	}
+	canonical, err := json.Marshal(content)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(canonical))
+}
+
+func (b *DesktopBridge) isDefaultCloudWorkspace(state json.RawMessage) bool {
+	initial, err := bundled.ReadFile("default-project.json")
+	if err != nil {
+		return false
+	}
+	hash := cloudScheduleHash(state)
+	return hash != "" && hash == cloudScheduleHash(initial)
+}
+
 // Look for a newer cloud version without blocking local editing during a network request.
 func (b *DesktopBridge) ResumeYandexProject() (ProjectSelection, error) {
 	if err := b.awaitInitialised(); err != nil {
@@ -183,10 +216,16 @@ func (b *DesktopBridge) ResumeYandexProject() (ProjectSelection, error) {
 	b.projectMu.Lock()
 	session, previousSelection := b.projectSession, b.pendingProject
 	info := b.projectInfoLocked()
-	empty := session.Cloud == nil && session.Path == "" && info.Revision == 0
-	safeToResume := len(b.pendingRequests) == 0 && !info.CloudPending && (empty || session.Cloud != nil && !info.Modified)
+	b.store.mu.Lock()
+	snapshot := b.store.data
+	b.store.mu.Unlock()
+	noLocalFile := session.Cloud == nil && session.Path == "" && session.SavedRevision < 0
+	empty := noLocalFile && b.isDefaultCloudWorkspace(snapshot.State)
+	// Permit old untouched first-run snapshots, but never a named local file or a pending Save.
+	empty = empty || noLocalFile && info.Revision == 0
+	safeToResume := len(b.pendingRequests) == 0 && !info.CloudPending && (empty || session.Cloud != nil)
 	b.projectMu.Unlock()
-	if !safeToResume {
+	if !safeToResume || snapshot.Revision != info.Revision {
 		return ProjectSelection{}, nil
 	}
 
@@ -206,6 +245,20 @@ func (b *DesktopBridge) ResumeYandexProject() (ProjectSelection, error) {
 	name, head, err := latestYandexProject(ctx, disk, current)
 	if err != nil || head.File == "" || current != nil && current.Version == head.File {
 		return ProjectSelection{}, err
+	}
+	if current != nil && info.Modified {
+		hash := cloudScheduleHash(snapshot.State)
+		expected := session.CloudBaseHash
+		if expected == "" {
+			base, err := readYandexSelection(ctx, disk, current.Name, current.Version, info.Revision)
+			if err != nil {
+				return ProjectSelection{}, err
+			}
+			expected = cloudScheduleHash(base.state)
+		}
+		if hash == "" || hash != expected {
+			return ProjectSelection{}, nil
+		}
 	}
 	pending, err := readYandexSelection(ctx, disk, name, head.File, info.Revision)
 	if err != nil {
@@ -306,6 +359,7 @@ func (b *DesktopBridge) SaveYandexCopy(name string) (ProjectInfo, error) {
 		return ProjectInfo{}, fmt.Errorf("версия загружена на Яндекс Диск, но локальная копия не записана: %w", err)
 	}
 	session.Cloud, session.Path, session.CloudPending, session.CloudConflict = ref, path, false, conflict
+	session.CloudBaseHash = cloudScheduleHash(snapshot.State)
 	if err := b.commitProjectSave(session, snapshot.Revision); err != nil {
 		return ProjectInfo{}, fmt.Errorf("версия загружена на Яндекс Диск, но состояние восстановления не записано: %w", err)
 	}
@@ -416,6 +470,9 @@ func (b *DesktopBridge) syncYandexSave(session projectSession, raw []byte, revis
 	}
 	ref.Version = version
 	session.Cloud, session.CloudPending, session.CloudConflict = &ref, false, conflict
+	if state, decodeErr := decodeProject(raw); decodeErr == nil {
+		session.CloudBaseHash = cloudScheduleHash(state)
+	}
 	if err := b.commitProjectSave(session, revision); err != nil {
 		return ProjectInfo{}, fmt.Errorf("версия загружена на Яндекс Диск, но состояние восстановления не записано: %w", err)
 	}

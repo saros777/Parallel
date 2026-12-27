@@ -272,11 +272,8 @@ def run(folder):
           "-d", "file://" + DOWNLOAD + SOURCE)
     print(f"Launching and opening {SOURCE}", flush=True)
     shell("am", "start", "-W", "-n", APP + "/.MainActivity")
-    action("O", "Открыть файл", "Открыть")
-    wait_for(SOURCE, "Show roots", "Open navigation drawer", "Downloads")
-    if find(screen(), SOURCE) is None:
-        downloads()
-    tap(wait_for(SOURCE))
+    wait_for("Открыть файл", "Открыть", timeout=35)
+    reopen_document(SOURCE)
     if "--manual-reopen" in sys.argv:
         return manual_and_reopen(folder)
     recalculate(True)
