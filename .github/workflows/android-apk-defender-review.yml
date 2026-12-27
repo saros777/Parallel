@@ -5,16 +5,71 @@ on:
   workflow_dispatch:
 permissions: {}
 jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: verification
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: source
+          ref: a4c800a8bc7508ab542fde1c50fbcaec79b952c2
+      - name: Reproduce the locally signed APK and verify its byte-for-byte identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager --install 'platforms;android-34' 'build-tools;35.0.0'
+          python3 -m venv "$RUNNER_TEMP/apk-verify"
+          "$RUNNER_TEMP/apk-verify/bin/pip" install --disable-pip-version-check 'bsdiff4==1.2.6'
+          export PARALLEL_KEYSTORE="$RUNNER_TEMP/unused.p12" PARALLEL_PASSWORD_FILE="$RUNNER_TEMP/unused-pass"
+          cd source
+          # Use the production build through zipalign. This job has no release signing key.
+          awk '{print} /"\$tools\/zipalign" -f/{print "install -m 0644 \"$tmp/aligned.apk\" \"$out\"; exit"}' android/build.sh > android/.unsigned-verification-build.sh
+          bash android/.unsigned-verification-build.sh "$RUNNER_TEMP/unsigned.apk"
+          cd ..
+          "$RUNNER_TEMP/apk-verify/bin/python" - "$RUNNER_TEMP" <<'PY'
+          import hashlib
+          import sys
+          from pathlib import Path
+          import bsdiff4
+          directory = Path(sys.argv[1])
+          aligned = (directory / "unsigned.apk").read_bytes()
+          expected_unsigned = "363fa2cd2184189e587e0759269e36fbae8a1f07683243b4d24fdb2f2721da7c"
+          if hashlib.sha256(aligned).hexdigest() != expected_unsigned:
+              print(f"Aligned APK SHA-256: {hashlib.sha256(aligned).hexdigest()}", file=sys.stderr)
+          signing_delta = Path("verification/android-verification/android-5.4.53-signing.patch").read_bytes()
+          signed = bsdiff4.patch(aligned, signing_delta)
+          if hashlib.sha256(signed).hexdigest() != "ac722eaca19294d6a4a0f9897fb19eacbec452a9bb231c7129dd94d4338571dd":
+              raise SystemExit("The candidate does not match the exact signed release APK")
+          (directory / "Parallel-5.4.53-android.apk").write_bytes(signed)
+          PY
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/Parallel-5.4.53-android.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: apk-for-defender
+          path: ${{ runner.temp }}/Parallel-5.4.53-android.apk
+          retention-days: 1
   scan:
+    needs: build
     runs-on: windows-2025
     timeout-minutes: 12
     permissions:
-      contents: write
+      contents: read
     steps:
-      - name: Retrieve and scan the exact signed APK from the release draft
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: apk-for-defender
+          path: ${{ runner.temp }}/apk-for-defender
+      - name: Scan the APK with a verified identical SHA-256
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $defender = Get-Service WinDefend
@@ -54,10 +109,7 @@ jobs:
           if (-not $scanner) { throw 'Defender scan command unavailable' }
           $folder = Join-Path $env:RUNNER_TEMP 'parallel-apk-review'
           New-Item -Type Directory -Path $folder | Out-Null
-          $tag = 'android-5.4.53-security-check'
           $candidate = 'Parallel-5.4.53-android.apk'
-          $release = gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or -not $release.isDraft) { throw 'A restricted draft release is required' }
           $sourceUrl = 'https://raw.githubusercontent.com/saros777/Parallel/codex/parallel-5.4-files/releases/5.4.53/Parallel-5.4.53-android.apk'
           $samples = @(
             @{
@@ -112,8 +164,8 @@ jobs:
           $results = foreach ($sample in $samples) {
             $file = Join-Path $folder $sample.File
             $scanFrom = (Get-Date).AddSeconds(-2)
-            gh release download $tag --repo $env:GITHUB_REPOSITORY --pattern $sample.File --dir $folder
-            $download = $LASTEXITCODE
+            Copy-Item -LiteralPath (Join-Path "$env:RUNNER_TEMP/apk-for-defender" $sample.File) -Destination $file
+            $download = 0
             $hashOk = (Test-Path -LiteralPath $file) -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $sample.SHA256
             $scannerExit = $null
             $attachmentPolicy = $null
