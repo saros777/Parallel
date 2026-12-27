@@ -38,6 +38,8 @@ jobs:
               Start-Sleep -Seconds 5
             }
           }
+          try { Set-MpPreference -DisableRealtimeMonitoring $false }
+          catch { Write-Output "::notice::Real-time protection is managed on this runner: $($_.Exception.Message)" }
           $state = Get-MpComputerStatus
           if (-not $state.AMServiceEnabled -or -not $state.AntivirusEnabled -or $state.AntivirusSignatureAge -gt 1) {
             throw 'Available Defender service and updated signatures are required'
@@ -141,3 +143,38 @@ jobs:
           if (@($results | Where-Object {
             $_.downloadExit -ne 0 -or -not $_.sha256Matched -or $_.scannerExit -ne 0 -or $_.attachmentSave -ne '0x00000000' -or -not $_.remainsUnchanged -or $_.detectionCount -ne 0
           }).Count) { throw 'One or more APKs failed the download or Defender check. See the per-file results.' }
+
+          # Defender on the reported PC points to this ZIP member. Read only this exact entry.
+          $apk = Join-Path $folder 'Parallel-5.4.52-android.apk'
+          $scriptFolder = Join-Path $folder 'assets'
+          $script = Join-Path $scriptFolder 'app.js'
+          New-Item -ItemType Directory -Path $scriptFolder | Out-Null
+          $zip = [IO.Compression.ZipFile]::OpenRead($apk)
+          $started = (Get-Date).AddSeconds(-2)
+          try {
+            $entries = @($zip.Entries | Where-Object FullName -CEQ 'assets/app.js')
+            if ($entries.Count -ne 1 -or $entries[0].Length -ne 53128) { throw 'Unexpected app.js in the signed APK' }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $script)
+          } finally {
+            $zip.Dispose()
+          }
+          $expected = '530214bbcab657bee491669c598846769ca17e223a618aee422dd829a5d1c8cc'
+          if ((Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash -ne $expected) { throw 'Unexpected JavaScript checksum' }
+          $sourceUrl = 'https://raw.githubusercontent.com/saros777/Parallel/a0f5a3d53e6c0d021b59ddee19519fdd40345e2b/releases/5.4.52/Parallel-5.4.52-android.apk'
+          Set-Content -LiteralPath $script -Stream Zone.Identifier -Value @('[ZoneTransfer]', 'ZoneId=3', "HostUrl=$sourceUrl")
+          & $scanner -Scan -ScanType 3 -File $script | Out-Host
+          $exitCode = $LASTEXITCODE
+          $findings = @(Get-MpThreatDetection | Where-Object {
+            $_.InitialDetectionTime -ge $started -and ($_.Resources -join ' ') -match [regex]::Escape($script)
+          })
+          $names = @(Get-MpThreat | Where-Object ThreatID -in @($findings.ThreatID) | ForEach-Object ThreatName)
+          $untouched = (Test-Path -LiteralPath $script) -and (Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash -eq $expected
+          [pscustomobject]@{
+            member = 'assets/app.js'
+            sha256 = $expected
+            scannerExit = $exitCode
+            remainsUnchanged = $untouched
+            detectionCount = $findings.Count
+            threatNames = $names
+          } | ConvertTo-Json -Depth 4
+          if ($exitCode -ne 0 -or -not $untouched -or $findings.Count) { throw 'Defender reported an issue with assets/app.js' }
