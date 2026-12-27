@@ -2,7 +2,7 @@ name: Android 14 emulator
 on:
   workflow_dispatch:
   push:
-    branches: [codex/parallel-5.4-desktop]
+    branches: [codex/parallel-5.4-desktop, codex/parallel-android-5.4.53]
     paths:
       - '.github/workflows/android-test.yml'
       - 'android/**'

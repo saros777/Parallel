@@ -193,7 +193,7 @@
    ${cloudRef?'':'<button id="phone-save-existing">Обновить существующий файл…</button>'}<button id="phone-drive">Яндекс Диск</button><button id="phone-new">Новое расписание</button></div>
    <p>Правки автоматически остаются на телефоне. Перед удалением приложения сохраните файл в отдельную папку.</p>
    <p>«Сохранить» обновляет открытый файл .parallel или открытое расписание на Яндекс Диске. Для расписания из старой версии можно указать файл через «Обновить существующий файл».</p>
-   <small>Параллель · Android · 5.4.52</small></section>`;
+   <small>Параллель · Android · 5.4.53</small></section>`;
   $('#phone-open').onclick=()=>projectOpen();
   $('#phone-save').onclick=()=>projectSave(true);
   $('#phone-save-existing')?.addEventListener('click',chooseExisting);
