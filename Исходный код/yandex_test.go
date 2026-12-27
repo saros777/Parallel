@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -75,9 +76,69 @@ func TestYandexOAuthCallbackAndExchange(t *testing.T) {
 	}
 	for _, link := range []string{"http://uploader1d.dst.yandex.net/a", "https://disk.yandex.net.evil.invalid/a", "https://user@disk.yandex.net/a", "https://disk.yandex.net:8443/a", "https://downloader.dst.yandex.ru.evil.invalid/a", "https://fakedst.yandex.net/a", "https://downloader.dst.yandex.ru/a#fragment"} {
 		p, _ := url.Parse(link)
-		if yandexTransferURL(p) {
+		if yandexTransferURL(p, http.MethodGet) {
 			t.Fatal("accepted unsafe transfer address", link)
 		}
+	}
+}
+
+func TestYandexSafeRedirectsAndDownloadIntegrity(t *testing.T) {
+	content := []byte("fictional timetable contents")
+	checksum := fmt.Sprintf("%x", sha256.Sum256(content))
+	for _, tt := range []struct {
+		name, location, body, hash string
+		allow                      bool
+	}{
+		{"official storage", "https://s12.storage.yandex.net:443/schedule?sig=private", string(content), checksum, true},
+		{"relative redirect", "/second?temporary=private", string(content), checksum, true},
+		{"lookalike", "https://s12.storage.yandex.net.example.test/schedule?private=secret", string(content), checksum, false},
+		{"http", "http://s12.storage.yandex.net/schedule", string(content), checksum, false},
+		{"nonstandard port", "https://s12.storage.yandex.net:444/schedule", string(content), checksum, false},
+		{"userinfo", "https://user:password@s12.storage.yandex.net/schedule", string(content), checksum, false},
+		{"trailing dot", "https://s12.storage.yandex.net./schedule", string(content), checksum, false},
+		{"truncated", "https://s12.storage.yandex.net/schedule", "bad", checksum, false},
+		{"bad sha256", "https://s12.storage.yandex.net/schedule", string(content), strings.Repeat("0", 64), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			disk := yandexDisk{account: cloudTestAccount(), client: &http.Client{Transport: yandexTransport(func(r *http.Request) (*http.Response, error) {
+				switch {
+				case r.URL.Hostname() == "cloud-api.yandex.net":
+					if r.Header.Get("Authorization") != "OAuth test-token" {
+						t.Fatal("API request was missing OAuth")
+					}
+					if strings.HasSuffix(r.URL.Path, "/download") {
+						return cloudTestResponse(200, map[string]string{"href": "https://downloader.dst.yandex.ru/first?sig=private", "method": "GET"})
+					}
+					return cloudTestResponse(200, map[string]any{"type": "file", "size": len(content), "sha256": tt.hash})
+				case r.URL.Path == "/first":
+					if r.URL.Hostname() != "downloader.dst.yandex.ru" {
+						t.Fatal("incorrect origin")
+					}
+					resp, _ := cloudTestResponse(302, nil)
+					resp.Header.Set("Location", tt.location)
+					return resp, nil
+				default:
+					if !yandexTransferURL(r.URL, http.MethodGet) {
+						t.Fatal("requested an unapproved redirect")
+					}
+					if r.Header.Get("Authorization") != "" || r.Header.Get("Referer") != "" {
+						t.Fatal("private request metadata reached transfer host")
+					}
+					return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(tt.body))}, nil
+				}
+			})}}
+			raw, err := disk.download(t.Context(), "app:/synthetic/v.parallel")
+			if tt.allow {
+				if err != nil || !bytes.Equal(raw, content) {
+					t.Fatalf("official transfer failed: %v", err)
+				}
+			} else if err == nil || strings.Contains(err.Error(), "private=") || strings.Contains(err.Error(), "password") {
+				t.Fatalf("expected a sanitized error, got %v", err)
+			}
+		})
+	}
+	if link, _ := url.Parse("https://r.storage.yandex.net/object"); yandexTransferURL(link, http.MethodPut) {
+		t.Fatal("a download CDN was accepted for upload")
 	}
 }
 
@@ -100,9 +161,17 @@ func (f *fakeYandexDisk) transport(r *http.Request) (*http.Response, error) {
 	}
 	q := r.URL.Query()
 	resource, host := q.Get("path"), r.URL.Hostname()
-	if host == "uploader1d.dst.yandex.net" || host == "downloader.dst.yandex.ru" {
-		if r.Header.Get("Authorization") != "" {
-			return nil, fmt.Errorf("token leaked to a signed link")
+	if host == "downloader.dst.yandex.ru" {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Referer") != "" {
+			return nil, fmt.Errorf("credentials reached the download server")
+		}
+		resp, _ := cloudTestResponse(302, nil)
+		resp.Header.Set("Location", "https://s10.storage.yandex.net/disk?"+q.Encode())
+		return resp, nil
+	}
+	if host == "uploader1d.dst.yandex.net" || host == "s10.storage.yandex.net" {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Referer") != "" {
+			return nil, fmt.Errorf("credentials leaked to a signed link")
 		}
 		var raw []byte
 		if r.Method == "PUT" {
@@ -157,7 +226,7 @@ func (f *fakeYandexDisk) transport(r *http.Request) (*http.Response, error) {
 		return cloudTestResponse(201, nil)
 	}
 	if raw, exists := f.files[resource]; exists {
-		return cloudTestResponse(200, yandexItem{Type: "file", Size: int64(len(raw))})
+		return cloudTestResponse(200, yandexItem{Type: "file", Size: new(int64(len(raw)))})
 	}
 	if resource != "app:/" && !f.dirs[resource] {
 		return cloudTestResponse(404, nil)
@@ -327,7 +396,7 @@ func TestYandexSaveAndResume(t *testing.T) {
 	if selected, err := first.ResumeYandexProject(); err != nil || selected.Token != "" || !first.ProjectInfo().CloudPending {
 		t.Fatal("startup must keep a pending local save", err)
 	}
-	if info, err := first.SaveProject(false); err != nil || info.CloudPending || info.Modified || len(service.files) != 2 {
+	if info, err := first.RetryYandexSave(); err != nil || info.CloudPending || info.Modified || len(service.files) != 2 {
 		t.Fatal("offline edits were not uploaded after retry", info, err)
 	}
 	second, err = newDesktopBridge(second.dir)
@@ -356,6 +425,53 @@ func TestYandexSaveAndResume(t *testing.T) {
 	}
 	if selected, err := second.ResumeYandexProject(); err != nil || selected.Token != "" || !semanticStateEqual(second.store.data.State, state) {
 		t.Fatal("cloud resume must keep unsaved edits", err)
+	}
+}
+
+func TestYandexReturningToOlderVersionAndKeepingLocalFile(t *testing.T) {
+	service := &fakeYandexDisk{dirs: map[string]bool{}, files: map[string][]byte{}}
+	a, b := projectBridge(t), projectBridge(t)
+	for _, pc := range []*DesktopBridge{a, b} {
+		pc.yandex = yandexConnection{loaded: true, account: cloudTestAccount(), client: &http.Client{Transport: yandexTransport(service.transport)}}
+	}
+	if _, err := a.SaveYandexCopy("Учебное расписание"); err != nil {
+		t.Fatal(err)
+	}
+	old := a.projectSession.Cloud.Version
+	if err := a.replaceProjectState(bytes.Replace(a.store.data.State, []byte("Расписание"), []byte("Изменённый пример"), 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.SaveProject(false); err != nil {
+		t.Fatal(err)
+	}
+	head := a.projectSession.Cloud.Version
+	open := func(selection ProjectSelection, err error) {
+		t.Helper()
+		if err != nil || selection.Token == "" {
+			t.Fatal("no cloud selection", err)
+		}
+		if _, err = b.ActivateProject(selection.Token); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open(b.ReadYandexProject("Учебное расписание", old))
+	if b.projectSession.Cloud.Version != old {
+		t.Fatal("history did not open")
+	}
+	open(b.ResumeYandexProject())
+	if b.projectSession.Cloud.Version != head {
+		t.Fatal("foreground did not catch up")
+	}
+	b.savePath = func(string, string) (string, error) { return filepath.Join(t.TempDir(), "local.parallel"), nil }
+	if _, err := b.SaveProject(true); err != nil {
+		t.Fatal(err)
+	}
+	if resumed, err := b.ResumeYandexProject(); err != nil || resumed.Token != "" {
+		t.Fatal("auto refresh replaced an explicit local file", err)
+	}
+	open(b.ReadYandexProject("Учебное расписание", ""))
+	if b.projectSession.Cloud.Version != head {
+		t.Fatal("ordinary open selected history")
 	}
 }
 
@@ -393,7 +509,16 @@ func TestYandexOrdinarySaveDoesNotCreateAnotherProjectWithTheSameName(t *testing
 func TestYandexSimultaneousSavesKeepBothVersions(t *testing.T) {
 	service := &fakeYandexDisk{dirs: map[string]bool{}, files: map[string][]byte{}}
 	disk := yandexDisk{client: &http.Client{Transport: yandexTransport(service.transport)}, account: cloudTestAccount()}
-	root, _, err := disk.save(t.Context(), "School", "", []byte("initial"))
+	const project = "Учебное расписание"
+	makeArchive := func(label string) []byte {
+		state := strings.Replace(emptyState, `"1.0"`, `"1.0","projectName":"`+label+`"`, 1)
+		raw, err := encodeProject(json.RawMessage(state))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	root, _, err := disk.save(t.Context(), project, "", makeArchive("initial"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,10 +530,10 @@ func TestYandexSimultaneousSavesKeepBothVersions(t *testing.T) {
 	}
 	results := make(chan writeResult, 2)
 	for _, edit := range []string{"first", "second"} {
-		go func(input string) {
-			file, _, err := disk.save(t.Context(), "School", root, []byte(input))
+		go func(input []byte) {
+			file, _, err := disk.save(t.Context(), project, root, input)
 			results <- writeResult{file, err}
-		}(edit)
+		}(makeArchive(edit))
 	}
 	for range 2 {
 		select {
@@ -424,14 +549,24 @@ func TestYandexSimultaneousSavesKeepBothVersions(t *testing.T) {
 			t.Fatal(result)
 		}
 	}
-	versions, err := disk.versions(context.Background(), "School")
+	versions, err := disk.versions(context.Background(), project)
 	tips := yandexTips(versions)
-	if err != nil || len(versions) != 3 || len(tips) != 2 || tips[0].parent != tips[1].parent {
+	if err != nil || len(versions) != 3 || len(tips) != 2 || tips[0].parents[0] != tips[1].parents[0] {
 		t.Fatal("concurrent edits were lost", versions, err)
 	}
-	if _, _, err = disk.save(t.Context(), "School", tips[0].File, []byte("stale")); err != errYandexNewVersion {
+	if _, _, err = disk.save(t.Context(), project, tips[0].File, makeArchive("stale")); err != errYandexNewVersion {
 		t.Fatal("conflicting branches should require a separate cloud project", err)
 	}
+	service.overrides, service.entered = nil, nil
+	joined, raw, stillConflicted, err := disk.restore(t.Context(), project, tips[0], []string{tips[0].File, tips[1].File})
+	if err != nil || stillConflicted || len(raw) == 0 || !strings.HasPrefix(joined, "v2.") {
+		t.Fatal("could not explicitly join saved branches", joined, err)
+	}
+	versions, err = disk.versions(t.Context(), project)
+	if err != nil || len(versions) != 4 || len(yandexTips(versions)) != 1 || versions[0].File != joined {
+		t.Fatal("restoration should keep the original snapshots and select exactly one active version", versions, err)
+	}
+
 }
 
 func TestYandexUsesDestinationProxyAndBypass(t *testing.T) {

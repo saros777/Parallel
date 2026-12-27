@@ -1,0 +1,14 @@
+{
+  "meta": {
+    "schemaVersion": "1.0",
+    "projectName": "Расписание",
+    "school": "",
+    "subjectCatalogRevision": 2
+  },
+  "classes": [],
+  "teachers": [],
+  "subjects": [],
+  "rooms": [],
+  "lessons": [],
+  "preferences": {}
+}

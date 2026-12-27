@@ -61,7 +61,7 @@ func (b *DesktopBridge) ReadYandexProject(name, version string) (ProjectSelectio
 	if err != nil {
 		return ProjectSelection{}, err
 	}
-	if !yandexVersionName.MatchString(version) {
+	if id, _ := yandexVersionParents(version); version != "" && id == "" {
 		return ProjectSelection{}, errors.New("Выберите версию облачного расписания")
 	}
 	b.projectMu.Lock()
@@ -74,6 +74,16 @@ func (b *DesktopBridge) ReadYandexProject(name, version string) (ProjectSelectio
 	disk, err := b.yandexDisk(ctx)
 	if err != nil {
 		return ProjectSelection{}, err
+	}
+	if version == "" {
+		_, head, err := latestYandexProject(ctx, disk, &yandexDocument{Name: name})
+		if err != nil {
+			return ProjectSelection{}, err
+		}
+		if head.File == "" {
+			return ProjectSelection{}, errors.New("У расписания нет сохранённых версий")
+		}
+		version = head.File
 	}
 	pending, err := readYandexSelection(ctx, disk, name, version, revision)
 	if err != nil {
@@ -104,6 +114,67 @@ func (b *DesktopBridge) stageYandexSelection(pending *pendingProject) ProjectSel
 	return ProjectSelection{Token: pending.token, Content: packWire(pending.state)}
 }
 
+func (b *DesktopBridge) RestoreYandexVersion(name, version string, expectedHeads []string) (ProjectSelection, error) {
+	if err := b.awaitInitialised(); err != nil {
+		return ProjectSelection{}, err
+	}
+	name, err := yandexProjectName(name)
+	if err != nil {
+		return ProjectSelection{}, err
+	}
+	b.projectMu.Lock()
+	defer b.projectMu.Unlock()
+	revision := b.projectInfoLocked().Revision
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	disk, err := b.yandexDisk(ctx)
+	if err != nil {
+		return ProjectSelection{}, err
+	}
+	file, raw, conflict, err := disk.restore(ctx, name, YandexVersion{File: version}, expectedHeads)
+	if err != nil {
+		return ProjectSelection{}, err
+	}
+	state, err := decodeProject(raw)
+	if err != nil {
+		return ProjectSelection{}, err
+	}
+	token, err := randomYandexValue(24)
+	if err != nil {
+		return ProjectSelection{}, err
+	}
+	ref := &yandexDocument{Name: name, Version: file, OwnerID: disk.account.OwnerID, ClientID: disk.account.ClientID}
+	return b.stageYandexSelection(&pendingProject{token: token, state: state, revision: revision, cloud: ref, conflict: conflict}), nil
+}
+
+func sameCloudWorkspace(a, b projectSession) bool {
+	return a.Cloud == b.Cloud && a.Path == b.Path && a.SavedRevision == b.SavedRevision &&
+		a.CloudPending == b.CloudPending && a.CloudConflict == b.CloudConflict
+}
+
+func (b *DesktopBridge) RetryYandexSave() (ProjectInfo, error) {
+	if err := b.awaitInitialised(); err != nil {
+		return ProjectInfo{}, err
+	}
+	b.projectMu.Lock()
+	defer b.projectMu.Unlock()
+	info, session := b.projectInfoLocked(), b.projectSession
+	if session.Cloud == nil || !info.CloudPending || info.CloudConflict || info.Modified {
+		return info, nil
+	}
+	b.store.mu.Lock()
+	snapshot := b.store.data
+	b.store.mu.Unlock()
+	if snapshot.Revision != session.SavedRevision {
+		return b.projectInfoLocked(), nil
+	}
+	raw, err := encodeProject(snapshot.State)
+	if err != nil {
+		return ProjectInfo{}, err
+	}
+	return b.syncYandexSave(session, raw, snapshot.Revision)
+}
+
 // Look for a newer cloud version without blocking local editing during a network request.
 func (b *DesktopBridge) ResumeYandexProject() (ProjectSelection, error) {
 	if err := b.awaitInitialised(); err != nil {
@@ -112,7 +183,8 @@ func (b *DesktopBridge) ResumeYandexProject() (ProjectSelection, error) {
 	b.projectMu.Lock()
 	session, previousSelection := b.projectSession, b.pendingProject
 	info := b.projectInfoLocked()
-	safeToResume := len(b.pendingRequests) == 0 && !info.CloudPending && (!info.Modified || info.Revision == 0)
+	empty := session.Cloud == nil && session.Path == "" && info.Revision == 0
+	safeToResume := len(b.pendingRequests) == 0 && !info.CloudPending && (empty || session.Cloud != nil && !info.Modified)
 	b.projectMu.Unlock()
 	if !safeToResume {
 		return ProjectSelection{}, nil
@@ -129,7 +201,7 @@ func (b *DesktopBridge) ResumeYandexProject() (ProjectSelection, error) {
 	}
 	current := session.Cloud
 	if current != nil && !current.belongsTo(disk.account) {
-		current = nil
+		return ProjectSelection{}, nil
 	}
 	name, head, err := latestYandexProject(ctx, disk, current)
 	if err != nil || head.File == "" || current != nil && current.Version == head.File {
@@ -142,12 +214,12 @@ func (b *DesktopBridge) ResumeYandexProject() (ProjectSelection, error) {
 	if current != nil {
 		pending.path = session.Path
 	}
-	pending.resumed = true
+	pending.resumeFrom = &session
 
 	b.projectMu.Lock()
 	defer b.projectMu.Unlock()
-	if b.pendingProject != previousSelection || len(b.pendingRequests) != 0 || b.projectSession.Cloud != session.Cloud ||
-		b.projectSession.Path != session.Path || b.projectInfoLocked().Revision != info.Revision {
+	if b.pendingProject != previousSelection || len(b.pendingRequests) != 0 || !sameCloudWorkspace(b.projectSession, session) ||
+		b.projectInfoLocked().Revision != info.Revision {
 		return ProjectSelection{}, nil
 	}
 	return b.stageYandexSelection(pending), nil
@@ -172,7 +244,7 @@ func latestYandexProject(ctx context.Context, disk yandexDisk, current *yandexDo
 			return "", YandexVersion{}, err
 		}
 		tips := yandexTips(versions)
-		if len(tips) > 0 && (len(latest) == 0 || tips[0].Created.After(latest[0].Created)) {
+		if len(tips) > 0 && (len(latest) == 0 || newerYandexVersion(tips[0], latest[0])) {
 			name, latest = project.Name, tips
 		}
 	}
@@ -183,6 +255,13 @@ func latestYandexProject(ctx context.Context, disk yandexDisk, current *yandexDo
 		return name, latest[0], nil
 	}
 	return "", YandexVersion{}, nil
+}
+
+func newerYandexVersion(a, b YandexVersion) bool {
+	if a.Created.Equal(b.Created) {
+		return a.File > b.File
+	}
+	return a.Created.After(b.Created)
 }
 
 func (b *DesktopBridge) SaveYandexCopy(name string) (ProjectInfo, error) {
@@ -226,7 +305,7 @@ func (b *DesktopBridge) SaveYandexCopy(name string) (ProjectInfo, error) {
 	if err != nil {
 		return ProjectInfo{}, fmt.Errorf("версия загружена на Яндекс Диск, но локальная копия не записана: %w", err)
 	}
-	session.Cloud, session.Path, session.CloudPending = ref, path, false
+	session.Cloud, session.Path, session.CloudPending, session.CloudConflict = ref, path, false, conflict
 	if err := b.commitProjectSave(session, snapshot.Revision); err != nil {
 		return ProjectInfo{}, fmt.Errorf("версия загружена на Яндекс Диск, но состояние восстановления не записано: %w", err)
 	}
@@ -273,6 +352,19 @@ func (b *DesktopBridge) activateYandexProject(p *pendingProject, session project
 	if b.store.data.Revision != p.revision {
 		return errStaleProject
 	}
+	if b.projectSession.CloudPending || b.projectSession.Cloud != nil && b.projectSession.SavedRevision != p.revision {
+		snapshot, err := encodeProject(b.store.data.State)
+		if err != nil {
+			return err
+		}
+		backup := filepath.Join(b.dir, "backups", "yandex-local-"+p.token+".parallel")
+		if err := os.MkdirAll(filepath.Dir(backup), 0700); err != nil {
+			return err
+		}
+		if err := atomicWrite(backup, snapshot); err != nil {
+			return err
+		}
+	}
 	path, err := b.writeCloudLocalCopy(p.cloud, raw)
 	if err != nil {
 		return err
@@ -285,6 +377,13 @@ func (b *DesktopBridge) activateYandexProject(p *pendingProject, session project
 
 func (b *DesktopBridge) syncYandexSave(session projectSession, raw []byte, revision int) (ProjectInfo, error) {
 	pending := func(err error) (ProjectInfo, error) {
+		conflict := errors.Is(err, errYandexNewVersion) || errors.Is(err, errYandexProjectExists)
+		if conflict && !session.CloudConflict {
+			session.CloudConflict = true
+			if saveErr := b.commitProjectSave(session, revision); saveErr != nil {
+				return ProjectInfo{}, saveErr
+			}
+		}
 		info := b.projectInfoLocked()
 		info.CloudWarning = "На компьютере сохранено. На Яндекс Диск не отправлено. " + err.Error()
 		return info, nil
@@ -307,7 +406,7 @@ func (b *DesktopBridge) syncYandexSave(session projectSession, raw []byte, revis
 		}
 	}
 	if errors.Is(err, errYandexProjectExists) && ref.Version == "" {
-		return pending(errors.New("Одноимённое расписание уже есть на Яндекс Диске. Откройте нужное расписание через «Файл → Яндекс Диск» для дальнейшей синхронизации."))
+		return pending(fmt.Errorf("Одноимённое расписание уже есть на Яндекс Диске. %w", errYandexNewVersion))
 	}
 	if err != nil {
 		if errors.Is(err, yandexHTTPError(http.StatusConflict)) {
@@ -316,7 +415,7 @@ func (b *DesktopBridge) syncYandexSave(session projectSession, raw []byte, revis
 		return pending(err)
 	}
 	ref.Version = version
-	session.Cloud, session.CloudPending = &ref, false
+	session.Cloud, session.CloudPending, session.CloudConflict = &ref, false, conflict
 	if err := b.commitProjectSave(session, revision); err != nil {
 		return ProjectInfo{}, fmt.Errorf("версия загружена на Яндекс Диск, но состояние восстановления не записано: %w", err)
 	}
@@ -334,13 +433,12 @@ func (d yandexDisk) confirmPreviousSave(ctx context.Context, ref yandexDocument,
 	}
 	parent := "root"
 	if ref.Version != "" {
-		match := yandexVersionName.FindStringSubmatch(ref.Version)
-		if match == nil {
+		parent, _ = yandexVersionParents(ref.Version)
+		if parent == "" {
 			return ""
 		}
-		parent = match[1]
 	}
-	if tips[0].parent != parent {
+	if len(tips[0].parents) != 1 || tips[0].parents[0] != parent {
 		return ""
 	}
 	uploaded, err := d.download(ctx, "app:/"+ref.Name+"/"+tips[0].File)

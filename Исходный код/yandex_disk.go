@@ -25,7 +25,8 @@ const yandexDiskURL = "https://cloud-api.yandex.net/v1/disk/resources"
 
 var (
 	yandexVersionName      = regexp.MustCompile(`^v1\.([A-Za-z0-9_-]{22})\.(root|[A-Za-z0-9_-]{22})\.parallel$`)
-	errYandexNewVersion    = errors.New("На Яндекс Диске появилась другая версия. Откройте её через «Файл → Яндекс Диск» или сохраните текущую работу как новое облачное расписание")
+	yandexMergeName        = regexp.MustCompile(`^v2\.([A-Za-z0-9_-]{22})((?:\.[A-Za-z0-9_-]{22}){2,9})\.parallel$`)
+	errYandexNewVersion    = errors.New("На Яндекс Диске появилась другая версия. Сохраните свою работу отдельным файлом и сравните версии через «Файл → Яндекс Диск»")
 	errYandexProjectExists = errors.New("Расписание с таким названием уже есть на Яндекс Диске. Выберите другое название")
 )
 
@@ -83,7 +84,7 @@ type yandexItem struct {
 	Type     string    `json:"type"`
 	Created  time.Time `json:"created"`
 	Modified time.Time `json:"modified"`
-	Size     int64     `json:"size"`
+	Size     *int64    `json:"size"`
 	SHA256   string    `json:"sha256"`
 }
 
@@ -96,7 +97,7 @@ type YandexVersion struct {
 	Created time.Time `json:"created"`
 	Tip     bool      `json:"tip"`
 	id      string
-	parent  string
+	parents []string
 }
 
 type yandexDocument struct {
@@ -138,7 +139,7 @@ func (d yandexDisk) list(ctx context.Context, dir string) ([]yandexItem, error) 
 		var result struct {
 			Embedded *struct {
 				Items []yandexItem `json:"items"`
-				Total int          `json:"total"`
+				Total *int         `json:"total"`
 			} `json:"_embedded"`
 		}
 		if err := d.request(ctx, http.MethodGet, "", url.Values{
@@ -152,11 +153,24 @@ func (d yandexDisk) list(ctx context.Context, dir string) ([]yandexItem, error) 
 		}
 		items = append(items, result.Embedded.Items...)
 		offset += len(result.Embedded.Items)
-		if offset >= result.Embedded.Total || len(result.Embedded.Items) == 0 {
+		if len(result.Embedded.Items) == 0 ||
+			result.Embedded.Total != nil && offset >= *result.Embedded.Total ||
+			result.Embedded.Total == nil && len(result.Embedded.Items) < page {
 			return items, nil
 		}
 	}
 	return nil, errors.New("Слишком много объектов в папке приложения на Яндекс Диске")
+}
+
+// v1 is the original format. A v2 revision joins multiple heads explicitly, retaining every original file.
+func yandexVersionParents(file string) (string, []string) {
+	if match := yandexVersionName.FindStringSubmatch(file); match != nil {
+		return match[1], []string{match[2]}
+	}
+	if match := yandexMergeName.FindStringSubmatch(file); match != nil {
+		return match[1], strings.Split(match[2][1:], ".")
+	}
+	return "", nil
 }
 
 func (d yandexDisk) versions(ctx context.Context, name string) ([]YandexVersion, error) {
@@ -167,16 +181,18 @@ func (d yandexDisk) versions(ctx context.Context, name string) ([]YandexVersion,
 	versions := []YandexVersion{}
 	parents := map[string]bool{}
 	for _, item := range items {
-		match := yandexVersionName.FindStringSubmatch(item.Name)
-		if item.Type != "file" || match == nil {
+		id, previous := yandexVersionParents(item.Name)
+		if item.Type != "file" || id == "" {
 			continue
 		}
 		created := item.Created
 		if created.IsZero() {
 			created = item.Modified
 		}
-		versions = append(versions, YandexVersion{File: item.Name, Created: created, id: match[1], parent: match[2]})
-		parents[match[2]] = true
+		versions = append(versions, YandexVersion{File: item.Name, Created: created, id: id, parents: previous})
+		for _, parent := range previous {
+			parents[parent] = true
+		}
 	}
 	for i := range versions {
 		versions[i].Tip = !parents[versions[i].id]
@@ -204,14 +220,31 @@ func yandexTips(versions []YandexVersion) []YandexVersion {
 	return tips
 }
 
-func yandexTransferURL(link *url.URL) bool {
-	if link == nil || link.Scheme != "https" || link.User != nil || link.Fragment != "" || link.Port() != "" && link.Port() != "443" {
+var yandexDNSName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$`)
+
+func yandexTransferURL(link *url.URL, method string) bool {
+	if link == nil || link.Scheme != "https" || link.User != nil || link.Fragment != "" || link.Opaque != "" {
 		return false
 	}
 	host := strings.ToLower(link.Hostname())
+	authority := strings.ToLower(link.Host)
+	if !yandexDNSName.MatchString(host) || authority != host && authority != host+":443" {
+		return false
+	}
 	return host == "disk.yandex.net" || host == "disk.yandex.ru" ||
 		strings.HasSuffix(host, ".disk.yandex.net") || strings.HasSuffix(host, ".disk.yandex.ru") ||
-		strings.HasSuffix(host, ".dst.yandex.net") || strings.HasSuffix(host, ".dst.yandex.ru")
+		strings.HasSuffix(host, ".dst.yandex.net") || strings.HasSuffix(host, ".dst.yandex.ru") ||
+		method == http.MethodGet && strings.HasSuffix(host, ".storage.yandex.net")
+}
+
+func yandexLinkError(link *url.URL) error {
+	if link != nil {
+		host := strings.ToLower(link.Hostname())
+		if len(host) <= 253 && yandexDNSName.MatchString(host) {
+			return fmt.Errorf("Яндекс Диск вернул недопустимую ссылку на файл (хост %s)", host)
+		}
+	}
+	return errors.New("Яндекс Диск вернул недопустимую ссылку на файл")
 }
 
 func (d yandexDisk) transfer(ctx context.Context, resource, method string, raw []byte) (*http.Response, error) {
@@ -229,27 +262,80 @@ func (d yandexDisk) transfer(ctx context.Context, resource, method string, raw [
 		return nil, err
 	}
 	dest, err := url.Parse(link.Href)
-	if err != nil || !yandexTransferURL(dest) || link.Method != "" && !strings.EqualFold(link.Method, method) {
-		return nil, errors.New("Яндекс Диск вернул недопустимую ссылку на файл")
+	if err != nil || !yandexTransferURL(dest, method) {
+		return nil, yandexLinkError(dest)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, dest.String(), bytes.NewReader(raw))
-	if err != nil {
-		return nil, errors.New("Недействительная ссылка Яндекс Диска")
-	}
-	if method == http.MethodPut {
-		req.Header.Set("Content-Type", "application/octet-stream")
+	if link.Method != "" && !strings.EqualFold(link.Method, method) {
+		return nil, errors.New("Яндекс Диск вернул неверный способ передачи файла")
 	}
 	client := *d.client
-	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 4 || req.Method != method || !yandexTransferURL(req.URL) {
-			return http.ErrUseLastResponse
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	// Each hop creates a fresh request. Neither OAuth nor the previous signed URL is forwarded.
+	for hops := 0; hops < 4; hops++ {
+		req, err := http.NewRequestWithContext(ctx, method, dest.String(), bytes.NewReader(raw))
+		if err != nil {
+			return nil, yandexLinkError(dest)
 		}
-		return nil
+		if method == http.MethodPut {
+			req.Header.Set("Content-Type", "application/octet-stream")
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, yandexNetworkError(req, err)
+		}
+		status := resp.StatusCode
+		if status >= 200 && status < 300 {
+			return resp, nil
+		}
+		resp.Body.Close()
+		redirect := status == 307 || status == 308 || method == http.MethodGet && (status == 301 || status == 302 || status == 303)
+		if !redirect {
+			return nil, yandexHTTPError(status)
+		}
+		location := resp.Header.Get("Location")
+		if location == "" {
+			return nil, yandexLinkError(nil)
+		}
+		next, err := dest.Parse(location)
+		if err != nil || !yandexTransferURL(next, method) {
+			return nil, yandexLinkError(next)
+		}
+		dest = next
 	}
-	return yandexResponse(&client, req)
+	return nil, errors.New("Слишком много перенаправлений при передаче файла")
+}
+
+func (d yandexDisk) metadata(ctx context.Context, resource string) (yandexItem, error) {
+	var item yandexItem
+	err := d.request(ctx, http.MethodGet, "", url.Values{"path": {resource}, "fields": {"type,size,sha256"}}, &item)
+	return item, err
+}
+
+func (item yandexItem) verify(raw []byte) error {
+	hash := sha256.Sum256(raw)
+	if item.Type != "file" || item.Size != nil && *item.Size != int64(len(raw)) ||
+		item.SHA256 != "" && !strings.EqualFold(item.SHA256, hex.EncodeToString(hash[:])) {
+		return errors.New("Размер или контрольная сумма файла не совпадают с данными Яндекс Диска")
+	}
+	return nil
 }
 
 func (d yandexDisk) download(ctx context.Context, resource string) ([]byte, error) {
+	item, err := d.metadata(ctx, resource)
+	if err != nil {
+		return nil, err
+	}
+	if item.Size != nil && *item.Size > maxProjectBytes {
+		return nil, errors.New("Файл расписания в облаке больше 64 МБ")
+	}
+	raw, err := d.readTransfer(ctx, resource)
+	if err != nil {
+		return nil, err
+	}
+	return raw, item.verify(raw)
+}
+
+func (d yandexDisk) readTransfer(ctx context.Context, resource string) ([]byte, error) {
 	resp, err := d.transfer(ctx, resource, http.MethodGet, nil)
 	if err != nil {
 		return nil, err
@@ -271,13 +357,20 @@ func (d yandexDisk) upload(ctx context.Context, resource string, raw []byte) err
 		return err
 	}
 	resp.Body.Close()
-	hash := sha256.Sum256(raw)
 	for i := 0; i < 6; i++ {
-		var stored yandexItem
-		err = d.request(ctx, http.MethodGet, "", url.Values{"path": {resource}, "fields": {"type,size,sha256"}}, &stored)
+		stored, err := d.metadata(ctx, resource)
 		if err == nil && stored.Type == "file" {
-			if stored.Size != int64(len(raw)) || stored.SHA256 != "" && !strings.EqualFold(stored.SHA256, hex.EncodeToString(hash[:])) {
-				return errors.New("Яндекс Диск вернул несовпадающий размер или контрольную сумму файла")
+			if err := stored.verify(raw); err != nil {
+				return err
+			}
+			if stored.SHA256 == "" {
+				saved, err := d.readTransfer(ctx, resource)
+				if err != nil {
+					return err
+				}
+				if !bytes.Equal(saved, raw) {
+					return errors.New("Сохранённый файл не совпадает с отправленным на Яндекс Диск")
+				}
 			}
 			return nil
 		}
@@ -305,11 +398,10 @@ func (d yandexDisk) save(ctx context.Context, name, parentFile string, raw []byt
 			return "", false, err
 		}
 	} else {
-		match := yandexVersionName.FindStringSubmatch(parentFile)
-		if match == nil {
+		parent, _ = yandexVersionParents(parentFile)
+		if parent == "" {
 			return "", false, errors.New("Неверная версия облачного расписания")
 		}
-		parent = match[1]
 	}
 	before, err := d.versions(ctx, name)
 	if err != nil {
@@ -322,11 +414,19 @@ func (d yandexDisk) save(ctx context.Context, name, parentFile string, raw []byt
 	} else if tips := yandexTips(before); len(tips) != 1 || tips[0].File != parentFile {
 		return "", false, errYandexNewVersion
 	}
+	return d.appendVersion(ctx, dir, name, []string{parent}, raw)
+}
+
+func (d yandexDisk) appendVersion(ctx context.Context, dir, name string, parents []string, raw []byte) (string, bool, error) {
 	id, err := randomYandexValue(16)
 	if err != nil {
 		return "", false, err
 	}
-	file := "v1." + id + "." + parent + ".parallel"
+	prefix := "v1."
+	if len(parents) > 1 {
+		prefix = "v2."
+	}
+	file := prefix + id + "." + strings.Join(parents, ".") + ".parallel"
 	if err = d.upload(ctx, dir+"/"+file, raw); err != nil {
 		return "", false, err
 	}
@@ -337,4 +437,58 @@ func (d yandexDisk) save(ctx context.Context, name, parentFile string, raw []byt
 	}
 	tips := yandexTips(after)
 	return file, len(tips) > 1 || len(tips) == 1 && tips[0].File != file, nil
+}
+
+func (d yandexDisk) restore(ctx context.Context, name string, selected YandexVersion, expected []string) (string, []byte, bool, error) {
+	versions, err := d.versions(ctx, name)
+	if err != nil {
+		return "", nil, false, err
+	}
+	heads, err := restoreHeads(versions, selected.File, expected)
+	if err != nil {
+		return "", nil, false, err
+	}
+	dir := "app:/" + name
+	raw, err := d.download(ctx, dir+"/"+selected.File)
+	if err != nil {
+		return "", nil, false, err
+	}
+	if _, err := decodeProject(raw); err != nil {
+		return "", nil, false, err
+	}
+	// Recheck after downloading; resolving one snapshot must not hide a newly uploaded branch.
+	versions, err = d.versions(ctx, name)
+	if err != nil {
+		return "", nil, false, err
+	}
+	if _, err = restoreHeads(versions, selected.File, expected); err != nil {
+		return "", nil, false, err
+	}
+	parents := make([]string, 0, len(heads))
+	for _, head := range heads {
+		parents = append(parents, head.id)
+	}
+	version, conflict, err := d.appendVersion(ctx, dir, name, parents, raw)
+	return version, raw, conflict, err
+}
+
+func restoreHeads(versions []YandexVersion, selected string, expected []string) ([]YandexVersion, error) {
+	found := false
+	for _, version := range versions {
+		found = found || version.File == selected
+	}
+	heads := yandexTips(versions)
+	if !found || len(heads) == 0 || len(heads) != len(expected) || len(heads) > 9 {
+		return nil, errors.New("Список облачных версий изменился или ветвей слишком много. Обновите список версий")
+	}
+	for _, head := range heads {
+		present := false
+		for _, version := range expected {
+			present = present || head.File == version
+		}
+		if !present {
+			return nil, errYandexNewVersion
+		}
+	}
+	return heads, nil
 }

@@ -8,7 +8,7 @@
   if(!task)return;
   pending.delete(id);
   if(result.ok||result.cancelled)task.resolve(result);
-  else task.reject(Error(result.error||'Операция не выполнена.'));
+  else task.reject(Object.assign(Error(result.error||'Операция не выполнена.'),{cloudConflict:!!result.cloudConflict}));
  };
  function request(action,name='',payload=''){
   return new Promise((resolve,reject)=>{
@@ -34,7 +34,7 @@
   return parsed?.state?.meta?parsed.state:parsed;
  }
  async function persistCopy(name,state,ref,source=null,modified=projectModified,chooseTarget=false){
-  await request('persist',name,JSON.stringify({state,cloud:ref,local:source,modified,chooseTarget}));
+  await request('persist',name,JSON.stringify({state,cloud:ref,local:source,modified,chooseTarget,empty:blank&&!ref&&!source&&!modified}));
   savedName=name;
   cloudRef=ref;
   localRef=source;
@@ -44,13 +44,19 @@
  window.parallelPhoneFiles={
   request,read,persistCopy,
   cloud:()=>cloudRef,
+  empty:()=>blank&&!localRef&&!cloudRef,
   async openCloud(file,state,ref){
-   await persistCopy(file.name,state,ref);
-   projectAdopt(state,{name:file.name,cloud:true,cloudProject:ref.name,modified:false});
+   await persistCopy(file.name,state,ref,null,false);
+   projectAdopt(state,phoneProjectInfo(file.name,ref,false));
   }
  };
+ function phoneProjectInfo(name,ref,modified){
+  return {name,cloud:true,cloudProject:ref.name,cloudPending:!!ref.pendingHash,cloudConflict:!!ref.conflict,modified};
+ }
+ window.parallelPhoneFiles.projectInfo=phoneProjectInfo;
  const adopt=projectAdopt;
  projectAdopt=function(next,info){
+  blank=false;
   if(!info?.cloud)cloudRef=null;
   if(!info?.localFile){localRef=null;legacyLocal=false}
   adopt(next,info);
@@ -76,6 +82,7 @@
   savedName=stored.name||'Расписание.parallel';
   const loaded=blank?emptyProject():readDocument(stored);
   if(loaded?.state?.meta){
+   blank=!!loaded.empty;
    cloudRef=loaded.cloud||null;
    localRef=loaded.local||null;
    localModified=!!loaded.modified;
@@ -176,7 +183,7 @@
  renderStatus=function(){
   originalStatus();
   if(!loading&&connected&&!saving&&!dirty&&!saveError){
-   $('#save-state').textContent=projectModified?'Копия на телефоне':cloudRef?'Яндекс Диск':localRef?.uri?'Файл сохранён':'На телефоне';
+   $('#save-state').textContent=projectModified?'Копия на телефоне':cloudRef?.conflict?'Есть конфликт версий':cloudRef?.pendingHash?'На телефоне · ждёт отправки':projectCloudStatus||(cloudRef?'Яндекс Диск':localRef?.uri?'Файл сохранён':'На телефоне');
   }
  };
  titles.data=['Файлы','Расписание на телефоне'];
@@ -193,7 +200,7 @@
    ${cloudRef?'':'<button id="phone-save-existing">Обновить существующий файл…</button>'}<button id="phone-drive">Яндекс Диск</button><button id="phone-new">Новое расписание</button></div>
    <p>Правки автоматически остаются на телефоне. Перед удалением приложения сохраните файл в отдельную папку.</p>
    <p>«Сохранить» обновляет открытый файл .parallel или открытое расписание на Яндекс Диске. Для расписания из старой версии можно указать файл через «Обновить существующий файл».</p>
-   <small>Параллель · Android · 5.4.53</small></section>`;
+   <small>Параллель · Android · 5.4.54</small></section>`;
   $('#phone-open').onclick=()=>projectOpen();
   $('#phone-save').onclick=()=>projectSave(true);
   $('#phone-save-existing')?.addEventListener('click',chooseExisting);
@@ -228,7 +235,7 @@
  };
  document.addEventListener('parallel:workspace-ready',async()=>{
   if(!await window.parallelProjectReady)return;
-  projectSetInfo({name:savedName,path:localRef?savedName:undefined,cloud:!!cloudRef,cloudProject:cloudRef?.name,modified:!blank&&!cloudRef&&localModified});
+  projectSetInfo(cloudRef?phoneProjectInfo(savedName,cloudRef,localModified):{name:savedName,path:localRef?savedName:undefined,modified:!blank&&localModified});
   if(blank){
    setRoute('data');
    $('#page-title').textContent='Параллель';

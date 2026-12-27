@@ -4,7 +4,7 @@
  const call=(action,value)=>files.request('drive-'+action,'',typeof value==='string'?value:JSON.stringify(value??{}));
  const localSave=projectSaveInternal;
  const stateData=()=>({...db,preferences:settings});
- let waiting=false;
+ let waiting=false,refreshing=false;
 
  async function contentHash(data){
   const {preferences,...content}=data;
@@ -16,14 +16,33 @@
  async function saveCloud(name,ref){
   await projectFlush();
   const state=stateData(),serialized=JSON.stringify(state);
-  const hash=await contentHash(state);
-  const saved=await call('save',{name,ref,state:serialized});
-  const changed=serialized!==JSON.stringify(stateData());
-  const cloud={...saved.ref,baseHash:hash};
-  await files.persistCopy(name+'.parallel',stateData(),cloud);
-  projectSetInfo({name:name+'.parallel',cloud:true,cloudProject:cloud.name,modified:changed});
-  message(cloud.conflict?'Версия записана. На Диске есть ещё одна новая версия.':'Сохранено на Яндекс Диске');
-  return true;
+  const hash=await contentHash(state), title=name+'.parallel';
+  if(ref){
+   // Record the user's Save before attempting the network operation.
+   const pending={...ref,pendingHash:hash};
+   await files.persistCopy(title,state,pending,null,false);
+   projectSetInfo(files.projectInfo(title,pending,false));
+  }
+  try{
+   const saved=await call('save',{name,ref,state:serialized});
+   const cloud={...saved.ref,baseHash:hash};
+   await files.persistCopy(title,stateData(),cloud,null,false);
+   projectCloudStatus='';
+   projectSetInfo(files.projectInfo(title,cloud,false));
+   message(cloud.conflict?'Версия записана. Есть параллельное сохранение. Откройте историю версий.':'Сохранено на Яндекс Диске');
+   return true;
+  }catch(error){
+   if(!ref)throw error;
+   if(error.cloudConflict){
+    const pending={...files.cloud(),conflict:true};
+    await files.persistCopy(title,stateData(),pending,null,false);
+    projectSetInfo(files.projectInfo(title,pending,false));
+   }
+   projectCloudStatus=error.message;
+   renderStatus();
+   message(error.message+' Рабочая копия остаётся на телефоне.');
+   return false;
+  }
  }
 
  projectSaveInternal=async(saveAs=false)=>{
@@ -33,29 +52,29 @@
   catch(error){message(error.message+' Рабочая копия остаётся на телефоне.');return false}
  };
 
- async function adoptCloud(name,version,allowDirty){
-  await projectFlush();
-  const startingState=JSON.stringify(stateData());
-  if(!allowDirty&&await contentHash(stateData())!==files.cloud()?.baseHash)return;
-  const file=await call('open',{name,version});
-  const next=normalize(files.read(file));
-  if(JSON.stringify(stateData())!==startingState)throw Error('Расписание изменилось во время загрузки. Повторите открытие.');
+ async function openSelection(file,next){
   const nextRef={...file.ref,baseHash:await contentHash(next)};
+  projectCloudStatus='';
   await files.openCloud(file,next,nextRef);
-  message('');
+  message(nextRef.conflict?'Есть параллельное сохранение. Откройте историю версий.':'');
  }
 
  async function promptReplace(){
   const linked=files.cloud();
-  if(linked&&await contentHash(stateData())===linked.baseHash)return true;
+  if(linked&&!linked.pendingHash&&await contentHash(stateData())===linked.baseHash)return true;
   if(!projectModified&&!linked)return true;
   return new Promise(resolve=>{
    let answered=false;
    const modal=$('#dialog');
    const close=()=>{if(!modal.open&&!answered){answered=true;resolve(false)}};
-   dialog('Открыть другое расписание?', '<p>Текущая рабочая копия будет заменена. Чтобы её сохранить, вернитесь и нажмите «Сохранить».</p>',[
+   dialog('Открыть другое расписание?', '<p>Сохраните текущие правки отдельным файлом, чтобы их можно было открыть позже.</p>',[
     {text:'Вернуться',action:()=>modal.close()},
-    {text:'Открыть расписание',action:()=>{answered=true;modal.close();resolve(true)}}
+    {text:'Сохранить копию и продолжить',class:'primary',action:async()=>{
+     const release=projectHoldDialog(modal);
+     try{
+      if(await localSave(true)){answered=true;modal.close();resolve(true)}
+     }finally{release()}
+    }}
    ]);
    modal.addEventListener('close',close,{once:true});
   });
@@ -67,8 +86,12 @@
   const name=(projectInfo?.name||db.meta.projectName||'Расписание').replace(/\.parallel$/i,'');
   const controls=active?`<p><strong>${h(connection.login||'Яндекс ID подключён')}</strong></p>
    <label class="field">Расписание<select id="phone-drive-project" disabled></select></label>
-   <label class="field">Версия<select id="phone-drive-version" disabled></select></label>
    <button id="phone-drive-open" class="primary" disabled>Открыть с Яндекс Диска</button>
+   <details id="phone-drive-history"><summary>История версий</summary>
+    <label class="field">Версия<select id="phone-drive-version" disabled></select></label>
+    <button id="phone-drive-open-history" disabled>Открыть выбранную версию</button>
+    <button id="phone-drive-restore" disabled>Сделать актуальной</button>
+   </details>
    <details>
     <summary>Создать отдельное расписание</summary>
     <label class="field">Название<input id="phone-drive-name" maxlength="80" value="${h(name)}"></label>
@@ -104,7 +127,10 @@
      const info=await call('status');
      if(!current())return;
      if(info.pending){setTimeout(poll,800);return}
-     driveDialog(info);
+     if(info.connected){
+      $('#dialog').close();
+      if(!await refreshCloud()&&!$('#dialog').open&&!projectBusy)driveDialog(info);
+     }else driveDialog(info);
     }catch(error){show(error)}
    }
    $('#phone-drive-login').onclick=async event=>{
@@ -123,16 +149,23 @@
   }
 
   const projects=$('#phone-drive-project'),versions=$('#phone-drive-version'),open=$('#phone-drive-open');
-  let listed=0;
+  const openHistory=$('#phone-drive-open-history'),restore=$('#phone-drive-restore');
+  let listed=0, entries=[];
+  function historySelection(){
+   const chosen=entries.find(item=>item.file===versions.value);
+   openHistory.disabled=!chosen;
+   restore.disabled=!chosen||chosen.tip&&entries.filter(item=>item.tip).length===1;
+  }
   async function listVersions(){
    const batch=++listed;
    versions.disabled=true;
    open.disabled=true;
-   versions.replaceChildren();
+   entries=[];versions.replaceChildren();historySelection();
    if(!projects.value)return;
    try{
     const {items}=await call('versions',projects.value);
     if(!current()||batch!==listed)return;
+    entries=items;
     const tips=items.filter(item=>item.tip);
     versions.replaceChildren(...items.map(item=>{
      const stamp=new Date(item.created);
@@ -142,24 +175,38 @@
     if(tips.length>1){
      versions.insertBefore(new Option('Выберите версию',''),versions.firstChild);
      versions.value='';
+     $('#phone-drive-history').open=true;
     }
     if(projects.value===selectedName&&items.some(item=>item.file===selectedVersion))versions.value=selectedVersion;
-   versions.disabled=!items.length;
-    open.disabled=!versions.value;
+    versions.disabled=!items.length;
+    open.disabled=tips.length!==1;
+    historySelection();
     status.textContent=connection.error|| (tips.length>1?'На Диске несколько новых версий. Выберите нужную.':items.length?'':'У расписания пока нет версий.');
    }catch(error){if(batch===listed)show(error)}
   }
   projects.onchange=listVersions;
-  versions.onchange=()=>{open.disabled=!versions.value};
-  open.onclick=async()=>{
-   const name=projects.value,version=versions.value;
+  versions.onchange=historySelection;
+  async function openDocument(name,version,heads=null){
    $('#dialog').close();
    await projectTask(async()=>{
-    try{if(await promptReplace())await adoptCloud(name,version,true)}
-    catch(error){
+    try{
+     await projectFlush();
+     if(!await promptReplace())return;
+     const file=await call(heads?'restore':'open',{name,version,heads});
+     await openSelection(file,normalize(files.read(file)));
+    }catch(error){
      if(!$('#dialog').open)driveDialog({...connection,error:error.message},name,version);
     }
    });
+  }
+  open.onclick=()=>openDocument(projects.value,'');
+  openHistory.onclick=()=>openDocument(projects.value,versions.value);
+  restore.onclick=()=>{
+   const name=projects.value,version=versions.value,heads=entries.filter(item=>item.tip).map(item=>item.file);
+   dialog('Сделать выбранную версию актуальной?', '<p>Появится новая актуальная версия. Все уже сохранённые версии останутся в истории.</p>',[
+    {text:'Назад',action:()=>driveDialog(connection,name,version)},
+    {text:'Сделать актуальной',class:'primary',action:()=>openDocument(name,version,heads)}
+   ]);
   };
   $('#phone-drive-copy').onclick=async event=>{
    const button=event.currentTarget,release=await lock(button);
@@ -191,21 +238,47 @@
   finally{waiting=false}
  };
 
- document.addEventListener('parallel:workspace-ready',async()=>{
-  if(!await window.parallelProjectReady)return;
+ async function refreshCloud(){
+  if(refreshing||waiting||projectBusy||$('#dialog').open||dirty||saving)return false;
   const cloud=files.cloud();
-  if(!cloud||!cloud.baseHash)return;
+  if(!cloud&&!files.empty())return false;
+  refreshing=true;
   try{
-   if(await contentHash(stateData())!==cloud.baseHash){
-    projectSetInfo({...projectInfo,modified:true});
-    return;
+   const info=projectInfo,serial=projectSerial;
+   const unchanged=()=>files.cloud()===cloud&&info===projectInfo&&serial===projectSerial&&!projectBusy&&!$('#dialog').open&&!dirty&&!saving;
+   const hash=cloud?await contentHash(stateData()):'';
+   if(!unchanged())return false;
+   if(cloud?.pendingHash){
+    if(hash!==cloud.pendingHash){
+     if(!projectModified)projectSetInfo({...projectInfo,modified:true});
+     return false;
+    }
+    if(cloud.conflict)return false;
+    const status=await call('status');
+    if(!unchanged()||!status.connected)return false;
+    return await projectTask(()=>saveCloud(cloud.name,cloud));
    }
+   if(cloud&&(!cloud.baseHash||hash!==cloud.baseHash)){
+    if(!projectModified)projectSetInfo({...projectInfo,modified:true});
+    return false;
+   }
+   if(!cloud&&projectModified)return false;
    const status=await call('status');
-   if(!status.connected)return;
-   const {version}=await call('latest',cloud);
-   if(version!==cloud.version&&!$('#dialog').open&&!projectBusy){
-    await projectTask(()=>adoptCloud(cloud.name,version,false));
-   }
-  }catch(error){message(error.message)}
- },{once:true});
+   if(!unchanged()||!status.connected)return false;
+   const {ref}=await call('latest',{ref:cloud});
+   if(!unchanged())return false;
+   projectCloudStatus='';
+   renderStatus();
+   if(!ref||ref.version===cloud?.version)return false;
+   const file=await call('open',ref);
+   const next=normalize(files.read(file));
+   if(!unchanged()||cloud&&await contentHash(stateData())!==hash||!unchanged())return false;
+   return await projectTask(async()=>{await openSelection(file,next);return true});
+  }catch(error){
+   projectCloudStatus='Яндекс Диск · '+error.message;
+   renderStatus();
+   return false;
+  }finally{refreshing=false}
+ }
+ watchProjectCloud(refreshCloud);
 })();

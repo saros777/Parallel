@@ -28,6 +28,8 @@ final class YandexDrive {
     private static final String KEY = "parallel-yandex-v1";
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9_-]{10,128}");
     private static final Pattern VERSION = Pattern.compile("v1\\.([A-Za-z0-9_-]{22})\\.(root|[A-Za-z0-9_-]{22})\\.parallel");
+    private static final Pattern MERGE = Pattern.compile("v2\\.([A-Za-z0-9_-]{22})((?:\\.[A-Za-z0-9_-]{22}){2,9})\\.parallel");
+    private static final String CONFLICT = "На Яндекс Диске появилась другая версия. Сохраните свою работу отдельным файлом и сравните облачные версии.";
     private static final int MAX_FILE = 64 * 1024 * 1024;
     private final AtomicFile credentials;
     private JSONObject account;
@@ -251,14 +253,17 @@ final class YandexDrive {
     }
 
     JSONArray projects() throws Exception {
-        JSONArray result = new JSONArray();
-        JSONObject current = connectedAccount();
+        return new JSONArray(projectNames(connectedAccount()));
+    }
+
+    private static List<String> projectNames(JSONObject current) throws Exception {
+        List<String> result = new ArrayList<>();
         for (JSONObject item : list(current, "app:/")) {
             String name = item.optString("name");
             if (!"dir".equals(item.optString("type"))) continue;
             try {
-                result.put(projectName(name));
-            } catch (Failure ignored) {}
+                if (name.equals(projectName(name))) result.add(name);
+            } catch (Failure ignored) { }
         }
         return result;
     }
@@ -279,13 +284,14 @@ final class YandexDrive {
     }
 
     private static final class Version {
-        final String file, id, parent;
+        final String file, id;
+        final List<String> parents;
         final Instant created;
         boolean tip;
-        Version(JSONObject item, Matcher match) {
+        Version(JSONObject item, String id, List<String> parents) {
             file = item.optString("name");
-            id = match.group(1);
-            parent = match.group(2);
+            this.id = id;
+            this.parents = parents;
             Instant stamp;
             try {
                 stamp = java.time.OffsetDateTime.parse(item.optString("created", item.optString("modified"))).toInstant();
@@ -313,11 +319,18 @@ final class YandexDrive {
         List<Version> versions = new ArrayList<>();
         Set<String> parents = new HashSet<>();
         for (JSONObject item : list(account, "app:/" + name)) {
-            Matcher match = VERSION.matcher(item.optString("name"));
-            if (!"file".equals(item.optString("type")) || !match.matches()) continue;
-            Version version = new Version(item, match);
+            if (!"file".equals(item.optString("type"))) continue;
+            String file = item.optString("name");
+            Matcher single = VERSION.matcher(file);
+            Matcher merge = MERGE.matcher(file);
+            Version version;
+            if (single.matches()) {
+                version = new Version(item, single.group(1), Collections.singletonList(single.group(2)));
+            } else if (merge.matches()) {
+                version = new Version(item, merge.group(1), Arrays.asList(merge.group(2).substring(1).split("\\.")));
+            } else continue;
             versions.add(version);
-            parents.add(version.parent);
+            parents.addAll(version.parents);
         }
         for (Version version : versions) version.tip = !parents.contains(version.id);
         versions.sort(Comparator.comparing((Version v)->v.tip).thenComparing(v->v.created).thenComparing(v->v.file).reversed());
@@ -327,7 +340,7 @@ final class YandexDrive {
     private static Version latest(List<Version> versions) throws Failure {
         if (versions.isEmpty() || !versions.get(0).tip) throw new Failure("Расписание на Диске пока не содержит версий.");
         if (versions.size() > 1 && versions.get(1).tip)
-            throw new Failure("На Яндекс Диске несколько новых версий. Выберите нужную в разделе «Файлы».");
+            throw new Failure(409, "На Яндекс Диске есть параллельные версии. Выберите нужную в истории версий.");
         return versions.get(0);
     }
 
@@ -343,18 +356,46 @@ final class YandexDrive {
             throw new Failure("Это расписание привязано к другому Яндекс ID или OAuth-приложению.");
     }
 
-    String newest(JSONObject ref) throws Exception {
+    JSONObject newest(JSONObject ref) throws Exception {
         JSONObject current = connectedAccount();
-        checkOwner(ref, current);
-        return latest(versions(current, projectName(ref.getString("name")))).file;
+        List<String> projects;
+        if (ref != null) {
+            checkOwner(ref, current);
+            projects = Collections.singletonList(projectName(ref.getString("name")));
+        } else {
+            projects = projectNames(current);
+        }
+        String name = "";
+        List<Version> best = Collections.emptyList();
+        Comparator<Version> order = Comparator.comparing((Version v) -> v.created).thenComparing(v -> v.file);
+        for (String project : projects) {
+            List<Version> candidates = versions(current, project);
+            if (!candidates.isEmpty() && (best.isEmpty() || order.compare(candidates.get(0), best.get(0)) > 0)) {
+                name = project;
+                best = candidates;
+            }
+        }
+        return best.isEmpty() ? null : reference(name, latest(best).file);
     }
 
     byte[] download(JSONObject ref) throws Exception {
         JSONObject current = connectedAccount();
         checkOwner(ref, current);
         String version = ref.getString("version");
-        if (!VERSION.matcher(version).matches()) throw new Failure("Неверная версия расписания.");
-        return transfer(current, "app:/" + projectName(ref.getString("name")) + "/" + version, "GET", null);
+        if (versionId(version).isEmpty()) throw new Failure("Неверная версия расписания.");
+        String path = "app:/" + projectName(ref.getString("name")) + "/" + version;
+        JSONObject item = metadata(current, path);
+        if (item.optLong("size", -1) > MAX_FILE) throw new Failure("Файл расписания больше 64 МБ.");
+        byte[] raw = transfer(current, path, "GET", null);
+        verifyResource(item, raw);
+        return raw;
+    }
+
+    private static String versionId(String file) {
+        Matcher match = VERSION.matcher(file);
+        if (match.matches()) return match.group(1);
+        match = MERGE.matcher(file);
+        return match.matches() ? match.group(1) : "";
     }
 
     JSONObject save(String name, JSONObject parent, byte[] raw) throws Exception {
@@ -362,35 +403,78 @@ final class YandexDrive {
         if (raw.length > MAX_FILE) throw new Failure("Файл расписания больше 64 МБ.");
         JSONObject current = connectedAccount();
         String folder = "app:/" + project;
-        String parentId = "root";
+        String parentId = "root", parentFile = "";
         if (parent == null) {
             try { api(current, "PUT", "", "path", folder); }
             catch (Failure e) { if (e.status != 409) throw e; }
-            if (!versions(current, project).isEmpty())
-                throw new Failure("Расписание с таким названием уже есть на Яндекс Диске.");
         } else {
             checkOwner(parent, current);
             if (!project.equals(parent.getString("name"))) throw new Failure("Неверная папка расписания.");
-            String version = parent.getString("version");
-            Matcher match = VERSION.matcher(version);
-            if (!match.matches() || !latest(versions(current, project)).file.equals(version))
-                throw new Failure("На Яндекс Диске уже есть более новая версия. Откройте её или сохраните свои правки как новое расписание.");
-            parentId = match.group(1);
+            parentFile = parent.getString("version");
+            parentId = versionId(parentFile);
+            if (parentId.isEmpty()) throw new Failure("Неверная версия расписания.");
         }
-        String file = "v1." + random(16) + "." + parentId + ".parallel";
-        String path = folder + "/" + file;
+        List<Version> heads = heads(versions(current, project));
+        boolean allowed = parent == null ? heads.isEmpty() : heads.size() == 1 && heads.get(0).file.equals(parentFile);
+        if (!allowed) {
+            // A retry after a lost acknowledgement recognizes the same bytes under the same parent.
+            if (heads.size() == 1 && heads.get(0).parents.equals(Collections.singletonList(parentId))
+                    && Arrays.equals(download(reference(project, heads.get(0).file)), raw)) {
+                return reference(project, heads.get(0).file);
+            }
+            throw new Failure(409, parent == null ? "Расписание с таким названием уже есть на Яндекс Диске." : CONFLICT);
+        }
+        return appendVersion(current, project, Collections.singletonList(parentId), raw);
+    }
+
+    private static List<Version> heads(List<Version> versions) {
+        List<Version> heads = new ArrayList<>();
+        for (Version version : versions) if (version.tip) heads.add(version);
+        return heads;
+    }
+
+    private static List<String> restoreParents(List<Version> versions, String selected, JSONArray expected) throws JSONException, Failure {
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < expected.length(); i++) seen.add(expected.getString(i));
+        List<Version> tips = heads(versions);
+        if (tips.isEmpty() || tips.size() > 9 || tips.size() != seen.size()
+                || versions.stream().noneMatch(v -> v.file.equals(selected))) {
+            throw new Failure(409, "Список облачных версий изменился или ветвей слишком много. Обновите список версий.");
+        }
+        List<String> parents = new ArrayList<>();
+        for (Version tip : tips) {
+            if (!seen.contains(tip.file)) throw new Failure(409, CONFLICT);
+            parents.add(tip.id);
+        }
+        return parents;
+    }
+
+    List<String> restoreParents(JSONObject selected, JSONArray expected) throws Exception {
+        JSONObject current = connectedAccount();
+        checkOwner(selected, current);
+        String project = projectName(selected.getString("name"));
+        return restoreParents(versions(current, project), selected.getString("version"), expected);
+    }
+
+    JSONObject restore(JSONObject selected, JSONArray expected, byte[] raw) throws Exception {
+        JSONObject current = connectedAccount();
+        checkOwner(selected, current);
+        String project = projectName(selected.getString("name"));
+        List<String> parents = restoreParents(versions(current, project), selected.getString("version"), expected);
+        return appendVersion(current, project, parents, raw);
+    }
+
+    private JSONObject appendVersion(JSONObject current, String project, List<String> parents, byte[] raw) throws Exception {
+        String file = (parents.size() == 1 ? "v1." : "v2.") + random(16) + "." + String.join(".", parents) + ".parallel";
+        String path = "app:/" + project + "/" + file;
         transfer(current, path, "PUT", raw);
-        byte[] digest = sha256(raw);
-        String expected = hex(digest);
         for (int i = 0; i < 6; i++) {
             try {
-                JSONObject stored = api(current, "GET", "", "path", path, "fields", "type,size,sha256");
-                String checksum = stored.optString("sha256");
-                if (!"file".equals(stored.optString("type")) || stored.optLong("size", -1) != raw.length)
-                    throw new Failure("Яндекс Диск вернул другой размер файла.");
-                if (checksum.isEmpty()) checksum = hex(sha256(transfer(current, path, "GET", null)));
-                if (!expected.equalsIgnoreCase(checksum))
-                    throw new Failure("Яндекс Диск вернул другую контрольную сумму файла.");
+                JSONObject stored = metadata(current, path);
+                verifyResource(stored, raw);
+                if (stored.optString("sha256").isEmpty() && !Arrays.equals(raw, transfer(current, path, "GET", null))) {
+                    throw new Failure("Сохранённый файл не совпадает с отправленным на Яндекс Диск.");
+                }
                 JSONObject result = reference(project, file);
                 try {
                     result.put("conflict", !latest(versions(current, project)).file.equals(file));
@@ -406,13 +490,33 @@ final class YandexDrive {
         throw new Failure("Диск не подтвердил запись. Перед повтором проверьте список версий.");
     }
 
-    private static boolean transferHost(URL url) {
-        String host = url.getHost().toLowerCase(Locale.ROOT);
-        return "https".equals(url.getProtocol()) && url.getUserInfo() == null && url.getRef() == null
-                && (url.getPort() == -1 || url.getPort() == 443)
-                && (host.equals("disk.yandex.net") || host.endsWith(".disk.yandex.net")
-                    || host.equals("disk.yandex.ru") || host.endsWith(".disk.yandex.ru")
-                    || host.endsWith(".dst.yandex.net") || host.endsWith(".dst.yandex.ru"));
+    private static JSONObject metadata(JSONObject account, String path) throws Exception {
+        return api(account, "GET", "", "path", path, "fields", "type,size,sha256");
+    }
+
+    private static void verifyResource(JSONObject item, byte[] raw) throws Exception {
+        long size = item.optLong("size", -1);
+        String hash = item.optString("sha256");
+        if (!"file".equals(item.optString("type")) || size >= 0 && size != raw.length
+                || !hash.isEmpty() && !hash.equalsIgnoreCase(hex(sha256(raw)))) {
+            throw new Failure("Размер или контрольная сумма файла не совпадают с данными Яндекс Диска.");
+        }
+    }
+
+    private static URI transferURI(URI base, String value, String method) throws Failure {
+        URI address;
+        try {
+            address = new URI(value);
+            if (base != null) address = base.resolve(address);
+        } catch (URISyntaxException | IllegalArgumentException invalid) {
+            address = null;
+        }
+        if (!YandexTransferPolicy.allows(address, method)) {
+            String host = YandexTransferPolicy.hostName(address);
+            throw new Failure("Яндекс Диск вернул недопустимую ссылку на файл"
+                    + (host.isEmpty() ? "." : " (хост " + host + ")."));
+        }
+        return address;
     }
 
     private static byte[] transfer(JSONObject account, String path, String method, byte[] raw) throws Exception {
@@ -423,16 +527,15 @@ final class YandexDrive {
         String reportedMethod = response.optString("method");
         if (!reportedMethod.isEmpty() && !method.equalsIgnoreCase(reportedMethod))
             throw new Failure("Яндекс Диск вернул неверный способ передачи.");
-        URL url = new URL(response.getString("href"));
+        URI address = transferURI(null, response.optString("href"), method);
         for (int redirects = 0; redirects < 4; redirects++) {
-            if (!transferHost(url)) throw new Failure("Яндекс Диск вернул недопустимую ссылку.");
-            HttpsURLConnection connection = connect(url, method, null, raw, "application/octet-stream");
+            HttpsURLConnection connection = connect(address.toURL(), method, null, raw, "application/octet-stream");
             try {
                 int status = connection.getResponseCode();
-                if (status == 307 || status == 308 || !upload && (status == 301 || status == 302 || status == 303)) {
+                if (YandexTransferPolicy.redirect(status, method)) {
                     String location = connection.getHeaderField("Location");
-                    if (location == null) throw new Failure("Ссылка на файл истекла.");
-                    url = new URL(url, location);
+                    if (location == null || location.isEmpty()) throw new Failure("Ссылка на файл истекла.");
+                    address = transferURI(address, location, method);
                     continue;
                 }
                 requireSuccess(status);

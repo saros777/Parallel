@@ -20,10 +20,13 @@ async function showYandexDisk(){
    <div class="yandex-account"><strong>${h(identity)}</strong><button id="yandex-sign-out">Выйти</button></div>
    <section class="yandex-section">
     <h3>Открыть расписание</h3>
-    <div class="form-grid"><label class="field">Расписание<select id="yandex-project" disabled aria-label="Облачное расписание"></select></label>
-     <label class="field">Версия<select id="yandex-version" disabled></select></label></div>
-    <p id="yandex-versions-note" class="hint" hidden></p>
+    <label class="field">Расписание<select id="yandex-project" disabled aria-label="Облачное расписание"></select></label>
     <div class="yandex-actions"><button id="yandex-open" class="primary" disabled>Открыть с Диска</button><button id="yandex-refresh">Обновить список</button></div>
+    <p id="yandex-versions-note" class="hint" hidden></p>
+    <details id="yandex-history"><summary>История версий</summary>
+     <label class="field">Версия<select id="yandex-version" disabled></select></label>
+     <div class="yandex-actions"><button id="yandex-open-history" disabled>Открыть выбранную версию</button><button id="yandex-restore" disabled>Сделать актуальной</button></div>
+    </details>
    </section>
    <section class="yandex-section">
     <h3>Новое облачное расписание</h3>
@@ -62,7 +65,9 @@ async function showYandexDisk(){
    project.onchange=()=>loadVersions(project.value);
    version.onchange=()=>updateVersionNote();
    $('#yandex-refresh').onclick=()=>loadProjects(project.value);
-   $('#yandex-open').onclick=()=>openCloudProject(project.value,version.value);
+   $('#yandex-open').onclick=()=>openCloudProject(project.value,'');
+   $('#yandex-open-history').onclick=()=>openCloudProject(project.value,version.value);
+   $('#yandex-restore').onclick=()=>confirmRestore(project.value,version.value);
    $('#yandex-copy').onclick=saveCopy;
    $('#yandex-sign-out').onclick=signOut;
    loadProjects(projectInfo?.cloudProject);
@@ -134,27 +139,40 @@ async function showYandexDisk(){
     const timestamp=Number.isFinite(time.getTime())&&time.getFullYear()>1?formatter.format(time):'Дата неизвестна';
     return label(`${timestamp} · ${v.tip?'Актуальная':'Предыдущая'} версия ${index+1}`,v.file);
    }).join('')||label('Версий пока нет','');
-   select.disabled=!versions.length;$('#yandex-open').disabled=!versions.length;
+   select.disabled=!versions.length;
+   const heads=versions.filter(v=>v.tip);
+   $('#yandex-open').disabled=heads.length!==1;
+   if(heads.length>1)$('#yandex-history').open=true;
    $('#yandex-status').textContent='';updateVersionNote();
   }catch(error){if(request===versionRequest&&root.isConnected)fail(error)}
  }
  function updateVersionNote(){
   const note=$('#yandex-versions-note'),selected=versions.find(v=>v.file===$('#yandex-version').value);
   const branches=versions.filter(v=>v.tip).length>1;
-  note.hidden=!branches&&(!selected||selected.tip);
-  note.textContent=branches?'На Диске есть несколько параллельно сохранённых версий. Выберите нужную. Её можно сохранить под новым названием.':
-   'Открытую предыдущую версию можно сохранить под новым названием.';
+  note.hidden=!branches;
+  note.textContent='Одновременно сохранено несколько версий. Просмотрите их в истории и выберите, какую сделать актуальной.';
+  $('#yandex-open-history').disabled=!selected;
+  $('#yandex-restore').disabled=!selected||selected.tip&&!branches;
  }
- async function openCloudProject(name,version){
-  if(!name||!version)return;
+ function confirmRestore(name,version){
+  const heads=versions.filter(v=>v.tip).map(v=>v.file);
+  if(!name||!version||!heads.length)return;
+  dialog('Сделать выбранную версию актуальной?', '<p>Появится новая актуальная версия. Все уже сохранённые версии останутся в истории.</p>',[
+   {text:'Назад',action:renderCloudDialog},
+   {text:'Сделать актуальной',class:'primary',action:()=>openCloudProject(name,version,heads)}
+  ]);
+ }
+ async function openCloudProject(name,version,heads=null){
+  if(!name)return;
   $('#dialog').close();
   await projectTask(async()=>{
    try{
     await projectFlush();if(!await projectConfirm())return;
-    const selected=await native.ReadYandexProject(name,version);
+    const selected=heads?await native.RestoreYandexVersion(name,version,heads):await native.ReadYandexProject(name,version);
     const next=normalize(JSON.parse(await ParallelWire.decode(selected.content)));
     const info=await native.ActivateProject(selected.token);
-    projectAdopt(next,info);message('Открыто с Яндекс Диска · '+info.name);
+    projectAdopt(next,info);
+    message(info.cloudConflict?'Сохранено одновременно с другой версией. Проверьте историю.':heads?'Актуальная версия восстановлена · '+info.name:'Открыто с Яндекс Диска · '+info.name);
    }catch(error){message('Не удалось открыть с Яндекс Диска. '+(error.message||error))}
   });
  }
@@ -174,16 +192,36 @@ async function showYandexDisk(){
   finally{release()}
  }
 }
+let yandexResumeRunning=false;
 async function resumeYandexProject(loginDialog=null){
- const native=projectNative(),infoAtStart=projectInfo,serial=projectSerial;
+ const native=projectNative();
  const dialog=$('#dialog'),sameDialog=()=>loginDialog?loginDialog.isConnected&&dialog.open:!dialog.open;
- if(!native?.ResumeYandexProject||projectBusy||window.parallelClosing||dirty||saving||infoAtStart?.cloudPending||!sameDialog())return false;
+ if(!native?.ResumeYandexProject||yandexResumeRunning||projectBusy||window.parallelClosing||dirty||saving||!sameDialog())return false;
+ yandexResumeRunning=true;
  try{
   if(loginDialog)$('#yandex-status').textContent='Проверяю последнюю версию на Яндекс Диске…';
+  let infoAtStart=projectInfo;
+  const serial=projectSerial;
+  const unchanged=()=>projectInfo===infoAtStart&&projectSerial===serial&&!dirty&&!saving&&!projectBusy&&!window.parallelClosing&&sameDialog();
+  if(infoAtStart?.cloudPending){
+   if(infoAtStart.modified||infoAtStart.cloudConflict||!native.RetryYandexSave)return false;
+   const sent=await native.RetryYandexSave();
+   if(!unchanged())return false;
+   projectSetInfo(sent);
+   if(sent.cloudWarning){
+    projectCloudStatus=sent.cloudWarning;
+    renderStatus();
+   }
+   if(sent.cloudPending)return false;
+   infoAtStart=projectInfo;
+  }
   const selected=await native.ResumeYandexProject();
+  if(!unchanged())return false;
+  projectCloudStatus='';
+  renderStatus();
   if(!selected.token)return false;
   const next=normalize(JSON.parse(await ParallelWire.decode(selected.content)));
-  if(projectInfo!==infoAtStart||projectSerial!==serial||dirty||saving||window.parallelClosing||!sameDialog())return false;
+  if(!unchanged())return false;
   return await projectTask(async()=>{
    const info=await native.ActivateProject(selected.token);
    if(loginDialog?.isConnected)dialog.close();
@@ -192,7 +230,11 @@ async function resumeYandexProject(loginDialog=null){
    return true;
   });
  }catch(error){
-  message('Версия с Яндекс Диска не загружена. '+(error.message||error));
+  const detail=error.message||String(error);
+  projectCloudStatus='Яндекс Диск · '+detail;
+  renderStatus();
+  if(loginDialog?.isConnected)$('#yandex-status').textContent=detail;
   return false;
- }
+ }finally{yandexResumeRunning=false}
 }
+watchProjectCloud(resumeYandexProject);

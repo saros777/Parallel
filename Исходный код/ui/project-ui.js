@@ -1,5 +1,6 @@
 /* Ordinary desktop document commands and reviewed, separate table imports. */
 const PM=ProjectModel;
+let projectCloudStatus="";
 let projectInfo=null,projectModified=false,projectBusy=false,projectMenu=null,projectSerial=0,projectInitialised=false,projectPendingSignal=false;
 const projectNative=()=>window.DESKTOP?.native?window.go?.main?.DesktopBridge||null:null;
 function projectTitle(){
@@ -11,14 +12,14 @@ function projectTitle(){
  document.title=(projectModified?'* ':'')+name+' — Параллель';window.runtime?.WindowSetTitle?.(document.title);
 }
 window.parallelProjectChanged=()=>{if(!loading){projectModified=true;projectSerial++;projectTitle()}};
-function projectSetInfo(info){projectInfo=info;if(projectInfo&&!projectInfo.path&&!projectInfo.cloud&&db?.meta?.projectName)projectInfo.name=db.meta.projectName+'.parallel';projectModified=!!info?.modified;projectTitle();if(!loading)renderStatus()}
+function projectSetInfo(info){if(projectInfo?.cloudProject!==info?.cloudProject)projectCloudStatus='';projectInfo=info;if(projectInfo&&!projectInfo.path&&!projectInfo.cloud&&db?.meta?.projectName)projectInfo.name=db.meta.projectName+'.parallel';projectModified=!!info?.modified;projectTitle();if(!loading)renderStatus()}
 const projectStatusBefore=renderStatus;
 renderStatus=function(){
  projectStatusBefore();
  if(!connected||loading||saving||dirty||saveError)return;
  const status=$('#save-state');
- status.textContent=projectModified?'Автокопия · '+lastSaved:projectInfo?.cloudPending?'Локально сохранено · Диск не обновлён':projectInfo?.cloud?'Сохранено локально и на Диске':'Файл сохранён';
- status.classList.toggle('unsaved',!!projectInfo?.cloudPending);
+ status.textContent=projectModified?'Автокопия · '+lastSaved:projectInfo?.cloudConflict?'Есть конфликт версий':projectInfo?.cloudPending?'Локально сохранено · ждёт отправки':projectCloudStatus||(projectInfo?.cloud?'Сохранено локально и на Диске':'Файл сохранён');
+ status.classList.toggle('unsaved',!!(projectInfo?.cloudPending||projectInfo?.cloudConflict));
 };
 $('.top-actions').insertAdjacentHTML('afterbegin','<button id="project-menu-button" aria-haspopup="menu" aria-expanded="false">Файл ▾</button><span id="project-name"></span>');
 $('#save-file').textContent='Сохранить';$('#file').accept='.parallel,.json';
@@ -227,6 +228,23 @@ document.addEventListener('parallel:workspace-ready',async()=>{
   projectInitialised=true;projectPendingSignal=!!native;
  }catch(e){message('Не удалось подключить файл расписания: '+(e.message||e))}
  finally{projectReadyResolve(projectInitialised);projectLock(!projectInitialised)}
- if(projectInitialised&&projectNative()?.ResumeYandexProject)setTimeout(()=>resumeYandexProject(),0);
+
 }, {once:true});
+// A foreground event or a periodic check also covers recovery on an already open window.
+function watchProjectCloud(check){
+ let running=false,lastCheck=0;
+ const refresh=async()=>{
+  if(!projectInitialised||projectBusy||window.parallelClosing||document.hidden||$('#dialog').open||running)return;
+  const now=Date.now();
+  if(now-lastCheck<1200)return;
+  lastCheck=now;running=true;
+  try{await check()}finally{running=false}
+ };
+ document.addEventListener('parallel:workspace-ready',()=>window.parallelProjectReady.then(()=>setTimeout(refresh,0)),{once:true});
+ document.addEventListener('parallel:foreground',refresh);
+ document.addEventListener('visibilitychange',refresh);
+ window.addEventListener('focus',refresh);
+ window.addEventListener('online',refresh);
+ setInterval(refresh,45000);
+}
 if(projectNative()&&window.runtime?.EventsOn)window.runtime.EventsOn('parallel:project-request',()=>{projectPendingSignal=true;projectPumpRequests()});

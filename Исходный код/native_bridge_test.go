@@ -27,7 +27,11 @@ func TestDesktopBridgePreservesBaseAndExceptions(t *testing.T) {
 	}
 	var state map[string]any
 	json.Unmarshal(data.State, &state)
-	state["baseSchedule"] = map[string]any{"week": "2026-09-07", "lessons": []any{map[string]any{"id": "custom-template", "slot": 6, "date": "2026-09-07", "classId": state["classes"].([]any)[0].(map[string]any)["id"], "subjectId": state["subjects"].([]any)[0].(map[string]any)["id"]}}}
+	state["classes"] = []any{map[string]any{"id": "class", "name": "Учебный класс"}}
+	state["subjects"] = []any{map[string]any{"id": "subject", "name": "Математика"}}
+	state["baseSchedule"] = map[string]any{"week": "2026-09-07", "lessons": []any{map[string]any{
+		"id": "custom-template", "slot": 6, "date": "2026-09-07", "classId": "class", "subjectId": "subject",
+	}}}
 	state["overrides"] = map[string]any{"custom-template@2026-09-14": map[string]any{"slot": 3, "date": "2026-09-14"}}
 	data.State, _ = json.Marshal(state)
 	payload, _ := json.Marshal(data)

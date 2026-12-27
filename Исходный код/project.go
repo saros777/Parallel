@@ -24,21 +24,23 @@ const maxProjectBytes = 64 << 20
 type projectSession struct {
 	Cloud         *yandexDocument `json:"cloud,omitempty"`
 	CloudPending  bool            `json:"cloudPending,omitempty"`
+	CloudConflict bool            `json:"cloudConflict,omitempty"`
 	Path          string          `json:"path"`
 	SavedRevision int             `json:"savedRevision"`
 	Recent        []string        `json:"recent"`
 }
 type ProjectInfo struct {
-	Cloud        bool     `json:"cloud,omitempty"`
-	CloudProject string   `json:"cloudProject,omitempty"`
-	CloudPending bool     `json:"cloudPending,omitempty"`
-	CloudWarning string   `json:"cloudWarning,omitempty"`
-	Revision     int      `json:"revision"`
-	Cancelled    bool     `json:"cancelled,omitempty"`
-	Path         string   `json:"path"`
-	Name         string   `json:"name"`
-	Modified     bool     `json:"modified"`
-	Recent       []string `json:"recent"`
+	Cloud         bool     `json:"cloud,omitempty"`
+	CloudProject  string   `json:"cloudProject,omitempty"`
+	CloudPending  bool     `json:"cloudPending,omitempty"`
+	CloudConflict bool     `json:"cloudConflict,omitempty"`
+	CloudWarning  string   `json:"cloudWarning,omitempty"`
+	Revision      int      `json:"revision"`
+	Cancelled     bool     `json:"cancelled,omitempty"`
+	Path          string   `json:"path"`
+	Name          string   `json:"name"`
+	Modified      bool     `json:"modified"`
+	Recent        []string `json:"recent"`
 }
 type ProjectSelection struct {
 	Token   string   `json:"token"`
@@ -47,7 +49,8 @@ type ProjectSelection struct {
 }
 type pendingProject struct {
 	cloud       *yandexDocument
-	resumed     bool
+	resumeFrom  *projectSession
+	conflict    bool
 	token, path string
 	state       json.RawMessage
 	revision    int
@@ -289,7 +292,7 @@ func (b *DesktopBridge) projectInfoLocked() ProjectInfo {
 	info := ProjectInfo{Revision: b.store.data.Revision, Path: b.projectSession.Path, Name: name, Modified: b.projectSession.SavedRevision != b.store.data.Revision, Recent: append([]string{}, b.projectSession.Recent...)}
 	if ref := b.projectSession.Cloud; ref != nil {
 		info.Cloud, info.CloudProject, info.Name = true, ref.Name, ref.Name+".parallel"
-		info.CloudPending = b.projectSession.CloudPending
+		info.CloudPending, info.CloudConflict = b.projectSession.CloudPending, b.projectSession.CloudConflict
 	}
 	return info
 }
@@ -386,13 +389,13 @@ func (b *DesktopBridge) ActivateProject(token string) (ProjectInfo, error) {
 	if p == nil || p.token != token {
 		return ProjectInfo{}, errors.New("выбор файла устарел")
 	}
-	if p.resumed && len(b.pendingRequests) != 0 {
+	if p.resumeFrom != nil && (len(b.pendingRequests) != 0 || !sameCloudWorkspace(b.projectSession, *p.resumeFrom)) {
 		return ProjectInfo{}, errStaleProject
 	}
 	session := b.projectSession
 	session.Path = p.path
 	session.Cloud = p.cloud
-	session.CloudPending = false
+	session.CloudPending, session.CloudConflict = false, p.conflict
 	if p.cloud != nil {
 		if err := b.activateYandexProject(p, session); err != nil {
 			return ProjectInfo{}, err
@@ -422,7 +425,7 @@ func (b *DesktopBridge) NewProject(raw string) (ProjectInfo, error) {
 	session := b.projectSession
 	session.Path = ""
 	session.Cloud = nil
-	session.CloudPending = false
+	session.CloudPending, session.CloudConflict = false, false
 	session.SavedRevision = -1
 	b.store.mu.Lock()
 	revision := b.store.data.Revision
@@ -442,7 +445,7 @@ func (b *DesktopBridge) SaveProject(saveAs bool) (ProjectInfo, error) {
 	defer b.projectMu.Unlock()
 	session := b.projectSession
 	if saveAs {
-		session.Cloud, session.CloudPending = nil, false
+		session.Cloud, session.CloudPending, session.CloudConflict = nil, false, false
 	}
 	path := session.Path
 	if saveAs || session.Cloud == nil && !strings.EqualFold(filepath.Ext(path), ".parallel") {

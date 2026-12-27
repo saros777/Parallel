@@ -38,7 +38,7 @@ func TestSeedAndReopen(t *testing.T) {
 	}
 	var data map[string]json.RawMessage
 	json.Unmarshal(s.data.State, &data)
-	for key, count := range map[string]int{"classes": 25, "teachers": 42, "lessons": 0} {
+	for key, count := range map[string]int{"classes": 0, "teachers": 0, "lessons": 0} {
 		var rows []any
 		json.Unmarshal(data[key], &rows)
 		if len(rows) != count {
@@ -49,7 +49,7 @@ func TestSeedAndReopen(t *testing.T) {
 		Lessons []any `json:"lessons"`
 	}
 	json.Unmarshal(data["baseSchedule"], &baseline)
-	if len(baseline.Lessons) != 862 {
+	if len(baseline.Lessons) != 0 {
 		t.Fatalf("base schedule lessons: %d", len(baseline.Lessons))
 	}
 	if err := validateState(s.data.State); err != nil {
@@ -67,32 +67,22 @@ func TestSeedAndReopen(t *testing.T) {
 	}
 }
 
-func TestScheduleBaselineMigrationIsBackedUp(t *testing.T) {
+func TestUpgradeKeepsExistingDocumentAndCloudState(t *testing.T) {
 	dir := t.TempDir()
-	seed, err := bundled.ReadFile("seed.json")
+	state := json.RawMessage(`{"meta":{"schemaVersion":"1.0","school":"Учебный пример","scheduleBaselineRevision":0},"classes":[],"teachers":[],"subjects":[],"rooms":[],"lessons":[]}`)
+	project := &projectSession{Path: "work.parallel", CloudPending: true, Cloud: &yandexDocument{Name: "Учебный пример"}}
+	envelope, _ := json.Marshal(Envelope{Revision: 7, State: state, Updated: "old", Project: project})
+	path := filepath.Join(dir, "workspace.json")
+	if err := os.WriteFile(path, envelope, 0600); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := openStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var old map[string]any
-	if err := json.Unmarshal(seed, &old); err != nil {
-		t.Fatal(err)
-	}
-	old["meta"].(map[string]any)["scheduleBaselineRevision"] = 0
-	oldState, _ := json.Marshal(old)
-	envelope, _ := json.Marshal(Envelope{Revision: 7, State: oldState, Updated: "old", Project: &projectSession{Path: "old.parallel"}})
-	if err := os.WriteFile(filepath.Join(dir, "workspace.json"), envelope, 0600); err != nil {
-		t.Fatal(err)
-	}
-	s, err := openStore(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s.data.Revision != 8 || s.data.Project != nil || !bytes.Equal(bytes.TrimSpace(s.data.State), bytes.TrimSpace(seed)) {
-		t.Fatal("new verified schedule was not installed cleanly")
-	}
-	backups, _ := filepath.Glob(filepath.Join(dir, "backups", "before-schedule-5.4.22-*.json"))
-	if len(backups) != 1 {
-		t.Fatalf("migration backups: %d", len(backups))
+	read, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(read, envelope) || reopened.data.Revision != 7 || !reopened.data.Project.CloudPending {
+		t.Fatal("upgrade modified or detached the working copy", err)
 	}
 }
 

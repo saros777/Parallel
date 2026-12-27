@@ -48,6 +48,7 @@ public final class MainActivity extends Activity {
     private static final int DOCUMENT_ACCESS = Intent.FLAG_GRANT_READ_URI_PERMISSION
             | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
     private static final ExecutorService STORAGE = Executors.newSingleThreadExecutor();
+    private static final ExecutorService CLOUD = Executors.newSingleThreadExecutor();
     private static final String MANIFEST = "{\"format\":\"parallel-schedule\",\"version\":1}";
     private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
             + "font-src 'self' data:; img-src 'self' data: blob:; worker-src 'self' blob:; "
@@ -103,6 +104,11 @@ public final class MainActivity extends Activity {
         setContentView(web);
         web.loadUrl("https://" + HOST + "/index.html");
         STORAGE.execute(() -> expireShares(getApplicationContext()));
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (web != null) web.evaluateJavascript("document.dispatchEvent(new Event('parallel:foreground'))", null);
     }
 
     @Override public void onBackPressed() {
@@ -169,7 +175,7 @@ public final class MainActivity extends Activity {
             if (destroyed || id == null || action == null || payload == null) return;
             Request r = new Request(id, action, name, payload);
             if (action.startsWith("drive-")) {
-                STORAGE.execute(() -> driveRequest(r));
+                CLOUD.execute(() -> driveRequest(r));
                 return;
             }
             switch (action) {
@@ -270,12 +276,12 @@ public final class MainActivity extends Activity {
                         try {
                             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address)).addCategory(Intent.CATEGORY_BROWSABLE));
                         } catch (RuntimeException unavailable) {
-                            STORAGE.execute(drive::signOut);
+                            CLOUD.execute(drive::signOut);
                             error(r.id, "Не удалось открыть браузер для входа в Яндекс ID.");
                             return;
                         }
                         result(r.id, object("ok", true));
-                    }), STORAGE);
+                    }), CLOUD);
                     return;
                 case "drive-logout":
                     drive.signOut();
@@ -287,13 +293,27 @@ public final class MainActivity extends Activity {
                     result(r.id, object("ok", true, "items", drive.versions(r.payload)));
                     return;
                 case "drive-latest":
-                    result(r.id, object("ok", true, "version", drive.newest(new JSONObject(r.payload))));
+                    result(r.id, object("ok", true, "ref", drive.newest(new JSONObject(r.payload).optJSONObject("ref"))));
                     return;
                 case "drive-open": {
                     JSONObject choice = new JSONObject(r.payload);
-                    JSONObject ref = drive.reference(choice.getString("name"), choice.getString("version"));
+                    String version = choice.optString("version");
+                    JSONObject ref = drive.reference(choice.getString("name"), version);
+                    if (version.isEmpty()) ref = drive.newest(ref);
+                    if (ref == null) throw new YandexDrive.Failure("У расписания нет сохранённых версий.");
                     byte[] raw = drive.download(ref);
                     deliver(r.id, ref.getString("name") + ".parallel", readProject(new ByteArrayInputStream(raw)), ref);
+                    return;
+                }
+                case "drive-restore": {
+                    JSONObject choice = new JSONObject(r.payload);
+                    JSONObject ref = drive.reference(choice.getString("name"), choice.getString("version"));
+                    org.json.JSONArray expected = choice.getJSONArray("heads");
+                    drive.restoreParents(ref, expected);
+                    byte[] raw = drive.download(ref);
+                    Transfer state = readProject(new ByteArrayInputStream(raw));
+                    JSONObject restored = drive.restore(ref, expected, raw);
+                    deliver(r.id, ref.getString("name") + ".parallel", state, restored);
                     return;
                 }
                 case "drive-save": {
@@ -311,7 +331,9 @@ public final class MainActivity extends Activity {
                     return;
             }
             result(r.id, object("ok", true));
-        } catch (YandexDrive.Failure | Problem failure) {
+        } catch (YandexDrive.Failure failure) {
+            result(r.id, object("ok", false, "error", failure.getMessage(), "cloudConflict", failure.status == 409));
+        } catch (Problem failure) {
             error(r.id, failure.getMessage());
         } catch (Exception failure) {
             error(r.id, "Не удалось завершить операцию с Яндекс Диском. Проверьте сеть и попробуйте снова.");
@@ -624,10 +646,14 @@ public final class MainActivity extends Activity {
 
     private static void writeProject(OutputStream out, String state) throws IOException {
         try (ZipOutputStream zip = new ZipOutputStream(out)) {
-            zip.putNextEntry(new ZipEntry("manifest.json"));
+            ZipEntry manifest = new ZipEntry("manifest.json");
+            manifest.setTime(946684800000L);
+            zip.putNextEntry(manifest);
             writeText(zip, MANIFEST);
             zip.closeEntry();
-            zip.putNextEntry(new ZipEntry("state.json"));
+            ZipEntry project = new ZipEntry("state.json");
+            project.setTime(946684800000L);
+            zip.putNextEntry(project);
             writeText(zip, state);
             zip.closeEntry();
         }
