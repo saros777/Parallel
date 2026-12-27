@@ -19,7 +19,7 @@ jobs:
         with:
           persist-credentials: false
           path: source
-          ref: de9e86c281d709ef23d8d08ec712dbc754f2fd12
+          ref: a2792fa8612fed6be6234b36ed71d7e0d02eba81
       - name: Reproduce the locally signed APK and verify its byte-for-byte identity
         shell: bash
         run: |
@@ -42,12 +42,12 @@ jobs:
           import bsdiff4
           directory = Path(sys.argv[1])
           aligned = (directory / "unsigned.apk").read_bytes()
-          expected_unsigned = "09deb0935f796cfe4de9ce16eae53a5c0c000c7b6d72c606afac07c7e7afe8f1"
+          expected_unsigned = "640b0823ac101b968d33ab29bc2e38b6fc1122b9ac49651e2095c700227fe3cf"
           if hashlib.sha256(aligned).hexdigest() != expected_unsigned:
               print(f"Aligned APK SHA-256: {hashlib.sha256(aligned).hexdigest()}", file=sys.stderr)
           signing_delta = Path("verification/android-verification/android-5.4.54-signing.patch").read_bytes()
           signed = bsdiff4.patch(aligned, signing_delta)
-          if hashlib.sha256(signed).hexdigest() != "c1d10d9d24f2637271032000823af26f2a5c0bf96af8963fbc0fdc8dba7bacc5":
+          if hashlib.sha256(signed).hexdigest() != "417d05360c24c6dfb86aa1f6ef9d49e81e163b4d2270ce8c4f8c017170a143de":
               raise SystemExit("The candidate does not match the exact signed release APK")
           (directory / "Parallel-5.4.54-android.apk").write_bytes(signed)
           PY
@@ -115,7 +115,7 @@ jobs:
             @{
               File = $candidate
               Url = $sourceUrl
-              SHA256 = 'c1d10d9d24f2637271032000823af26f2a5c0bf96af8963fbc0fdc8dba7bacc5'
+              SHA256 = '417d05360c24c6dfb86aa1f6ef9d49e81e163b4d2270ce8c4f8c017170a143de'
             }
           )
           Add-Type -TypeDefinition @'
@@ -233,3 +233,87 @@ jobs:
             threatNames = $names
           } | ConvertTo-Json -Depth 4
           if ($exitCode -ne 0 -or -not $untouched -or $findings.Count) { throw 'Defender reported an issue with assets/app.js' }
+  android-upgrade:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: a2792fa8612fed6be6234b36ed71d7e0d02eba81
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: apk-for-defender
+          path: ${{ runner.temp }}/apk-for-upgrade
+      - name: Prepare Android SDK and a clean API 34 device
+        run: |
+          set -euo pipefail
+          if [[ ! -w /dev/kvm ]]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          sdkmanager --install 'platforms;android-34' 'build-tools;35.0.0' 'platform-tools' 'emulator' 'system-images;android-34;default;x86_64' > "$RUNNER_TEMP/sdk.log" || { tail -c 1500 "$RUNNER_TEMP/sdk.log"; exit 1; }
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          mkdir -p "$ANDROID_AVD_HOME/parallel34.avd"
+          printf 'avd.ini.encoding=UTF-8\npath=%s/parallel34.avd\ntarget=android-34\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/parallel34.ini"
+          cat > "$ANDROID_AVD_HOME/parallel34.avd/config.ini" <<'AVD'
+          AvdId=parallel34
+          image.sysdir.1=system-images/android-34/default/x86_64/
+          abi.type=x86_64
+          tag.id=default
+          hw.cpu.arch=x86_64
+          hw.cpu.ncore=2
+          hw.ramSize=2048
+          hw.lcd.width=1080
+          hw.lcd.height=2340
+          hw.lcd.density=420
+          hw.keyboard=yes
+          hw.gpu.enabled=yes
+          disk.dataPartition.size=4G
+          AVD
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx parallel34
+      - name: Install 5.4.53 and verify an in-place update with the released signing key
+        run: |
+          set -euo pipefail
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd parallel34 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          trap 'adb emu kill || true' EXIT
+          for i in {1..120}; do
+            kill -0 "$pid" || { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 2
+          done
+          adb shell getprop ro.build.version.release
+          adb shell wm dismiss-keyguard
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell dumpsys webviewupdate | sed -n "1,15p"
+          old="$RUNNER_TEMP/Parallel-5.4.53-android.apk"
+          curl -fsSL 'https://raw.githubusercontent.com/saros777/Parallel/6ca74d138668fa6f88fb2bb0dbe75a0551fa417d/releases/5.4.53/Parallel-5.4.53-android.apk' -o "$old"
+          printf '%s  %s\n' ac722eaca19294d6a4a0f9897fb19eacbec452a9bb231c7129dd94d4338571dd "$old" | sha256sum --check
+          adb install "$old"
+          export PARALLEL_UPGRADE_APK="$RUNNER_TEMP/apk-for-upgrade/Parallel-5.4.54-android.apk"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/test_emulator.py")
+          script = p.read_text()
+          script = script.replace("import json", "import json\nimport os", 1)
+          original = '    shell("am", "force-stop", APP)\n    shell("am", "start", "-W", "-n", APP + "/.MainActivity")'
+          updated = original.splitlines()[0] + """
+              adb("install", "-r", os.environ["PARALLEL_UPGRADE_APK"])
+              version = shell("dumpsys", "package", APP)
+              if "versionName=5.4.54" not in version:
+                  raise RuntimeError("The release APK did not update 5.4.53")
+              print("PASS — installed signed Android 5.4.54 over signed Android 5.4.53")
+          """ + original.splitlines()[1]
+          assert script.count(original) == 1
+          p.write_text(script.replace(original, updated))
+          PY
+          python3 -u android/test_emulator.py
