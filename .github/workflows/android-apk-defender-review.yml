@@ -19,7 +19,7 @@ jobs:
         with:
           persist-credentials: false
           path: source
-          ref: a2792fa8612fed6be6234b36ed71d7e0d02eba81
+          ref: 4bc167360c8038fdeb15f6b153cd228bd3374c81
       - name: Reproduce the locally signed APK and verify its byte-for-byte identity
         shell: bash
         run: |
@@ -42,12 +42,12 @@ jobs:
           import bsdiff4
           directory = Path(sys.argv[1])
           aligned = (directory / "unsigned.apk").read_bytes()
-          expected_unsigned = "640b0823ac101b968d33ab29bc2e38b6fc1122b9ac49651e2095c700227fe3cf"
+          expected_unsigned = "24fe71b5f5b7978d35c2936b58989fa6b7cb849842d5c7f4f8230a4883e84f4e"
           if hashlib.sha256(aligned).hexdigest() != expected_unsigned:
               print(f"Aligned APK SHA-256: {hashlib.sha256(aligned).hexdigest()}", file=sys.stderr)
           signing_delta = Path("verification/android-verification/android-5.4.54-signing.patch").read_bytes()
           signed = bsdiff4.patch(aligned, signing_delta)
-          if hashlib.sha256(signed).hexdigest() != "417d05360c24c6dfb86aa1f6ef9d49e81e163b4d2270ce8c4f8c017170a143de":
+          if hashlib.sha256(signed).hexdigest() != "3b57fd90d8e7f4d99613ea5cc631fed248ab0cec76b52a35aedd1e33281b0e3e":
               raise SystemExit("The candidate does not match the exact signed release APK")
           (directory / "Parallel-5.4.54-android.apk").write_bytes(signed)
           PY
@@ -115,7 +115,7 @@ jobs:
             @{
               File = $candidate
               Url = $sourceUrl
-              SHA256 = '417d05360c24c6dfb86aa1f6ef9d49e81e163b4d2270ce8c4f8c017170a143de'
+              SHA256 = '3b57fd90d8e7f4d99613ea5cc631fed248ab0cec76b52a35aedd1e33281b0e3e'
             }
           )
           Add-Type -TypeDefinition @'
@@ -243,7 +243,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          ref: a2792fa8612fed6be6234b36ed71d7e0d02eba81
+          ref: 4bc167360c8038fdeb15f6b153cd228bd3374c81
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: apk-for-defender
