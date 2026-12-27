@@ -1,4 +1,3 @@
-0fdec48396f0548c23f872dde8c4e04e3c9016a1926af028e4def19f0a6b4a7b  Parallel-5.4.53-Android-SHA256.txt
 ac722eaca19294d6a4a0f9897fb19eacbec452a9bb231c7129dd94d4338571dd  Parallel-5.4.53-android.apk
 f824a77f0f56fecc1e72c36d4137030dc3f9218fe97ef2f6540d5dcee827d2bb  Parallel-5.4.53-Browser-Extension.zip
 25111e3218e70c9a1719c55459e0522b646911bb3e823418f83cd1b013768a3c  Parallel-5.4.53-Portable.zip
