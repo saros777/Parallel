@@ -1,4 +1,4 @@
-name: Published Android APK security review
+name: Signed Android 5.4.53 security review
 on:
   push:
     branches: [codex/android-apk-security-review]
@@ -8,9 +8,13 @@ jobs:
   scan:
     runs-on: windows-2025
     timeout-minutes: 12
+    permissions:
+      contents: write
     steps:
-      - name: Update Microsoft Defender and scan the exact published Android downloads
+      - name: Retrieve and scan the exact signed APK from the release draft
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $defender = Get-Service WinDefend
@@ -50,16 +54,16 @@ jobs:
           if (-not $scanner) { throw 'Defender scan command unavailable' }
           $folder = Join-Path $env:RUNNER_TEMP 'parallel-apk-review'
           New-Item -Type Directory -Path $folder | Out-Null
+          $tag = 'android-5.4.53-security-check'
+          $candidate = 'Parallel-5.4.53-android.apk'
+          $release = gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not $release.isDraft) { throw 'A restricted draft release is required' }
+          $sourceUrl = 'https://raw.githubusercontent.com/saros777/Parallel/codex/parallel-5.4-files/releases/5.4.53/Parallel-5.4.53-android.apk'
           $samples = @(
             @{
-              File = 'Parallel-5.4.50-android.apk'
-              Url = 'https://raw.githubusercontent.com/saros777/Parallel/262995b78084dcbe2f967ff4212de2c407fe0edb/releases/5.4.50/Parallel-5.4.50-android.apk'
-              SHA256 = '50e38e4832a4fa4385b60784a9025867e83557661b9fb8a6c16c1d5a6f714ae0'
-            },
-            @{
-              File = 'Parallel-5.4.52-android.apk'
-              Url = 'https://raw.githubusercontent.com/saros777/Parallel/a0f5a3d53e6c0d021b59ddee19519fdd40345e2b/releases/5.4.52/Parallel-5.4.52-android.apk'
-              SHA256 = 'fd587e2feacd849bab2dc2c2ddabd6c69bbb3a129d14a7a4fa84f24be259626e'
+              File = $candidate
+              Url = $sourceUrl
+              SHA256 = 'ac722eaca19294d6a4a0f9897fb19eacbec452a9bb231c7129dd94d4338571dd'
             }
           )
           Add-Type -TypeDefinition @'
@@ -108,7 +112,7 @@ jobs:
           $results = foreach ($sample in $samples) {
             $file = Join-Path $folder $sample.File
             $scanFrom = (Get-Date).AddSeconds(-2)
-            curl.exe --silent --show-error --fail --location --max-time 40 $sample.Url --output $file
+            gh release download $tag --repo $env:GITHUB_REPOSITORY --pattern $sample.File --dir $folder
             $download = $LASTEXITCODE
             $hashOk = (Test-Path -LiteralPath $file) -and (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -eq $sample.SHA256
             $scannerExit = $null
@@ -145,7 +149,7 @@ jobs:
           }).Count) { throw 'One or more APKs failed the download or Defender check. See the per-file results.' }
 
           # Defender on the reported PC points to this ZIP member. Read only this exact entry.
-          $apk = Join-Path $folder 'Parallel-5.4.52-android.apk'
+          $apk = Join-Path $folder $candidate
           $scriptFolder = Join-Path $folder 'assets'
           $script = Join-Path $scriptFolder 'app.js'
           New-Item -ItemType Directory -Path $scriptFolder | Out-Null
@@ -153,14 +157,13 @@ jobs:
           $started = (Get-Date).AddSeconds(-2)
           try {
             $entries = @($zip.Entries | Where-Object FullName -CEQ 'assets/app.js')
-            if ($entries.Count -ne 1 -or $entries[0].Length -ne 53128) { throw 'Unexpected app.js in the signed APK' }
+            if ($entries.Count -ne 1 -or $entries[0].Length -ne 53167) { throw 'Unexpected app.js in the signed APK' }
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $script)
           } finally {
             $zip.Dispose()
           }
-          $expected = '530214bbcab657bee491669c598846769ca17e223a618aee422dd829a5d1c8cc'
+          $expected = '1d75f6a4ad410ecb4848f0e48ac465c0ccd9e4a0542ffb4620d2cf27dae273a6'
           if ((Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash -ne $expected) { throw 'Unexpected JavaScript checksum' }
-          $sourceUrl = 'https://raw.githubusercontent.com/saros777/Parallel/a0f5a3d53e6c0d021b59ddee19519fdd40345e2b/releases/5.4.52/Parallel-5.4.52-android.apk'
           Set-Content -LiteralPath $script -Stream Zone.Identifier -Value @('[ZoneTransfer]', 'ZoneId=3', "HostUrl=$sourceUrl")
           & $scanner -Scan -ScanType 3 -File $script | Out-Host
           $exitCode = $LASTEXITCODE
