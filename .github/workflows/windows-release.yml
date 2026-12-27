@@ -239,7 +239,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not check out the verified release branch' }
           New-Item -ItemType Directory -Force $output | Out-Null
           Get-ChildItem -LiteralPath $verified -File | Copy-Item -Destination $output
-          Get-ChildItem $output -File | Where-Object Name -ne 'Parallel-5.4.53-SHA256.txt' | Sort-Object Name | ForEach-Object {
+          Get-ChildItem $output -File | Where-Object Name -notlike '*-SHA256.txt' | Sort-Object Name | ForEach-Object {
             "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
           } | Set-Content -LiteralPath "$output/Parallel-5.4.53-SHA256.txt" -Encoding utf8NoBOM
           git config user.name 'Parallel build verification'
