@@ -1,4 +1,4 @@
-name: Signed Android 5.4.53 security review
+name: Signed Android 5.4.54 security review
 on:
   push:
     branches: [codex/android-apk-security-review]
@@ -19,7 +19,7 @@ jobs:
         with:
           persist-credentials: false
           path: source
-          ref: a4c800a8bc7508ab542fde1c50fbcaec79b952c2
+          ref: de9e86c281d709ef23d8d08ec712dbc754f2fd12
       - name: Reproduce the locally signed APK and verify its byte-for-byte identity
         shell: bash
         run: |
@@ -42,20 +42,20 @@ jobs:
           import bsdiff4
           directory = Path(sys.argv[1])
           aligned = (directory / "unsigned.apk").read_bytes()
-          expected_unsigned = "363fa2cd2184189e587e0759269e36fbae8a1f07683243b4d24fdb2f2721da7c"
+          expected_unsigned = "09deb0935f796cfe4de9ce16eae53a5c0c000c7b6d72c606afac07c7e7afe8f1"
           if hashlib.sha256(aligned).hexdigest() != expected_unsigned:
               print(f"Aligned APK SHA-256: {hashlib.sha256(aligned).hexdigest()}", file=sys.stderr)
-          signing_delta = Path("verification/android-verification/android-5.4.53-signing.patch").read_bytes()
+          signing_delta = Path("verification/android-verification/android-5.4.54-signing.patch").read_bytes()
           signed = bsdiff4.patch(aligned, signing_delta)
-          if hashlib.sha256(signed).hexdigest() != "ac722eaca19294d6a4a0f9897fb19eacbec452a9bb231c7129dd94d4338571dd":
+          if hashlib.sha256(signed).hexdigest() != "c1d10d9d24f2637271032000823af26f2a5c0bf96af8963fbc0fdc8dba7bacc5":
               raise SystemExit("The candidate does not match the exact signed release APK")
-          (directory / "Parallel-5.4.53-android.apk").write_bytes(signed)
+          (directory / "Parallel-5.4.54-android.apk").write_bytes(signed)
           PY
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/Parallel-5.4.53-android.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/Parallel-5.4.54-android.apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: apk-for-defender
-          path: ${{ runner.temp }}/Parallel-5.4.53-android.apk
+          path: ${{ runner.temp }}/Parallel-5.4.54-android.apk
           retention-days: 1
   scan:
     needs: build
@@ -109,13 +109,13 @@ jobs:
           if (-not $scanner) { throw 'Defender scan command unavailable' }
           $folder = Join-Path $env:RUNNER_TEMP 'parallel-apk-review'
           New-Item -Type Directory -Path $folder | Out-Null
-          $candidate = 'Parallel-5.4.53-android.apk'
-          $sourceUrl = 'https://raw.githubusercontent.com/saros777/Parallel/codex/parallel-5.4-files/releases/5.4.53/Parallel-5.4.53-android.apk'
+          $candidate = 'Parallel-5.4.54-android.apk'
+          $sourceUrl = 'https://raw.githubusercontent.com/saros777/Parallel/codex/parallel-5.4-files/releases/5.4.54/Parallel-5.4.54-android.apk'
           $samples = @(
             @{
               File = $candidate
               Url = $sourceUrl
-              SHA256 = 'ac722eaca19294d6a4a0f9897fb19eacbec452a9bb231c7129dd94d4338571dd'
+              SHA256 = 'c1d10d9d24f2637271032000823af26f2a5c0bf96af8963fbc0fdc8dba7bacc5'
             }
           )
           Add-Type -TypeDefinition @'
