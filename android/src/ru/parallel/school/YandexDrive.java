@@ -472,7 +472,7 @@ final class YandexDrive {
             try {
                 JSONObject stored = metadata(current, path);
                 verifyResource(stored, raw);
-                if (stored.optString("sha256").isEmpty() && !Arrays.equals(raw, transfer(current, path, "GET", null))) {
+                if (resourceHash(stored).isEmpty() && !Arrays.equals(raw, transfer(current, path, "GET", null))) {
                     throw new Failure("Сохранённый файл не совпадает с отправленным на Яндекс Диск.");
                 }
                 JSONObject result = reference(project, file);
@@ -494,9 +494,13 @@ final class YandexDrive {
         return api(account, "GET", "", "path", path, "fields", "type,size,sha256");
     }
 
+    private static String resourceHash(JSONObject item) {
+        return item.isNull("sha256") ? "" : item.optString("sha256");
+    }
+
     private static void verifyResource(JSONObject item, byte[] raw) throws Exception {
         long size = item.optLong("size", -1);
-        String hash = item.optString("sha256");
+        String hash = resourceHash(item);
         if (!"file".equals(item.optString("type")) || size >= 0 && size != raw.length
                 || !hash.isEmpty() && !hash.equalsIgnoreCase(hex(sha256(raw)))) {
             throw new Failure("Размер или контрольная сумма файла не совпадают с данными Яндекс Диска.");

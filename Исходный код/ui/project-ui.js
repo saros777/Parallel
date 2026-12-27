@@ -232,9 +232,16 @@ document.addEventListener('parallel:workspace-ready',async()=>{
 }, {once:true});
 // A foreground event or a periodic check also covers recovery on an already open window.
 function watchProjectCloud(check){
- let running=false,lastCheck=0;
+ let running=false,afterIdle=false,lastCheck=0;
  const refresh=async()=>{
-  if(!projectInitialised||projectBusy||window.parallelClosing||document.hidden||$('#dialog').open||running)return;
+  if(!projectInitialised||window.parallelClosing||document.hidden||$('#dialog').open||running)return;
+  if(projectBusy){
+   if(!afterIdle){
+    afterIdle=true;
+    projectIdleWaiters.push(()=>{afterIdle=false;setTimeout(refresh,0)});
+   }
+   return;
+  }
   const now=Date.now();
   if(now-lastCheck<1200)return;
   lastCheck=now;running=true;
