@@ -2,6 +2,14 @@
    reads or writes user documents. The shared editor still owns scheduling. */
 (()=>{
  const bridge=window.ParallelAndroid, pending=new Map();
+ // Navigation and print layout belong in recovery, but browsing alone is
+ // not an edit. Never absorb a change awaiting the dispatcher's next render.
+ window.parallelPhonePreference=(field,value)=>{
+  const clean=stateMark()===fingerprint;
+  settings[field]=value;
+  dirty=true;
+  if(clean)fingerprint=stateMark();
+ };
  let serial=0, savedName='', blank=false, cloudRef=null, localRef=null, localModified=false, legacyLocal=false;
  window.parallelAndroidResult=(id,result)=>{
   const task=pending.get(id);
@@ -181,6 +189,7 @@
    if($('#dialog').dispatchEvent(new Event('cancel',{cancelable:true})))$('#dialog').close();
    return;
   }
+  if(window.parallelPhoneBack?.())return;
   if(projectBusy)return;
   if(projectMenu){projectCloseMenu();return}
   if(studioPick){studioCancel();return}
@@ -191,8 +200,10 @@
  const originalStatus=renderStatus;
  renderStatus=function(){
   originalStatus();
-  if(!loading&&connected&&!saving&&!dirty&&!saveError){
-   $('#save-state').textContent=projectModified?'Копия на телефоне':cloudRef?.conflict?'Есть конфликт версий':cloudRef?.pendingHash?'На телефоне · ждёт отправки':projectCloudStatus||(cloudRef?'Яндекс Диск':localRef?.uri?'Файл сохранён':'На телефоне');
+  if(!loading&&connected&&!saveError){
+   const status=$('#save-state');
+   status.textContent=cloudRef?.conflict?'Конфликт версий':projectModified?(cloudRef?'Правки на телефоне':'Есть правки'):cloudRef?.pendingHash?'Ждёт отправки':projectCloudStatus||(cloudRef?'Яндекс Диск':localRef?.uri?'Файл сохранён':'На телефоне');
+   status.classList.toggle('unsaved',!!(projectModified||cloudRef?.conflict||cloudRef?.pendingHash||projectCloudStatus));
   }
  };
  titles.data=['Файлы','Расписание на телефоне'];
@@ -209,7 +220,7 @@
    ${cloudRef?'':'<button id="phone-save-existing">Обновить существующий файл…</button>'}<button id="phone-drive">Яндекс Диск</button><button id="phone-new">Новое расписание</button></div>
    <p>Правки автоматически остаются на телефоне. Перед удалением приложения сохраните файл в отдельную папку.</p>
    <p>«Сохранить» обновляет открытый файл .parallel или открытое расписание на Яндекс Диске. Для расписания из старой версии можно указать файл через «Обновить существующий файл».</p>
-   <small>Параллель · Android · 5.4.54</small></section>`;
+   <small>Параллель · Android · 5.4.55</small></section>`;
   $('#phone-open').onclick=()=>projectOpen();
   $('#phone-save').onclick=()=>projectSave(true);
   $('#phone-save-existing')?.addEventListener('click',chooseExisting);

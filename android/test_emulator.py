@@ -262,6 +262,32 @@ def manual_and_reopen(folder):
     print("PASS — touch edit, apply, explicit SAF reopen, zero repeat proposals, identical saved state")
 
 
+def phone_controls():
+    # Also runs after the signed upgrade, so this exercises the installed WebView.
+    tap(wait_for("Печать"))
+    tap(wait_for("Настройки"))
+    wait_for("Какие классы", "Какие классы Все классы школы", "Все классы школы")
+    tap(wait_for("Лист"))
+    tap(wait_for("Сохранить ▾", "Сохранить"))
+    wait_for("Сохранить PDF A4")
+    wait_for("Сохранить JPEG")
+    shell("input", "keyevent", "KEYCODE_BACK")
+    wait_for("Печать A4")
+    tap(wait_for("Закрыть", "×"))
+    wait_for("Пересчёт", "Пересчитать день")
+    try:
+        shell("wm", "user-rotation", "lock", "1")
+        wait_for("Показать панели", "☰ Панели")
+        wait_for("Показать день", "Неделя")
+        tap(wait_for("Показать панели", "☰ Панели"))
+        wait_for("Пересчёт", "Пересчитать день")
+    finally:
+        shell("wm", "user-rotation", "lock", "0")
+    wait_for("Показать неделю", "День")
+    wait_for("Файл сохранён")
+    print("PASS — preview, print settings, format menu, Back, landscape week, panels and portrait day")
+
+
 def run(folder):
     emulator = any(shell("getprop", key) == "1" for key in ("ro.boot.qemu", "ro.kernel.qemu"))
     if not emulator or shell("getprop", "ro.build.version.sdk") != "34":
@@ -286,6 +312,7 @@ def run(folder):
     update_original(folder)
     save(folder, "restored")
     print("PASS — SAF open, replacement, move, export, recovery and repeat calculation")
+    phone_controls()
 
 
 if __name__ == "__main__":

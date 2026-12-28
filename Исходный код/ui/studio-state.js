@@ -23,7 +23,9 @@
  }
  function save(){
   if(restoring||!db)return;const mark=stateMark();if(mark===lastPersisted)return;
-  settings.studioViewState=snapshot();lastPersisted=mark;dirty=true;window.parallelProjectChanged?.();renderStatus?.();
+  if(root.parallelPhonePreference)root.parallelPhonePreference('studioViewState',snapshot());
+  else{settings.studioViewState=snapshot();dirty=true;window.parallelProjectChanged?.()}
+  lastPersisted=mark;renderStatus?.();
   if(connected&&!loading){clearTimeout(saveTimer);saveTimer=setTimeout(()=>persist(),250)}
  }
  function queueSave(){if(saveQueued)return;saveQueued=true;queueMicrotask(()=>{saveQueued=false;save()})}

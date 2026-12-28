@@ -1,38 +1,31 @@
-/* The phone has a compact overview and a larger mode for touch editing. */
+/* Mobile presentation of the shared editor. Scale and panels are device-local. */
 (()=>{
  const landscape=matchMedia('(orientation: landscape)');
- const scopes=['classes','teachers','rooms','general'];
- const axisNames=['Классы','Учителя','Кабинеты','Общее'];
- const baseNames=['Понедельник','Вторник','Среда','Четверг','Пятница'];
- const views={portrait:'day',landscape:'week'};
- let size='fit',baseDay=0,shape='',observer=null,statusTimer=0;
- const getSpan=()=>views[landscape.matches?'landscape':'portrait'];
- window.parallelPhoneDates=weekDates=>getSpan()==='week'
-  ? weekDates
-  : [studioPeriod==='base'?weekDates[baseDay]:date];
-
- function control(id,fn){
-  const element=document.getElementById(id);
-  if(element)element.onclick=fn;
- }
+ const axes={classes:'Классы',teachers:'Учителя',rooms:'Кабинеты',general:'Общее'};
+ const scales={fit:'Обзор',read:'По ширине',detail:'Крупно'};
+ const views={
+  portrait:{span:'day',size:'fit',focus:false},
+  landscape:{span:'week',size:'fit',focus:true}
+ };
+ const view=()=>views[landscape.matches?'landscape':'portrait'];
+ let baseDay=0,statusTimer=0;
+ window.parallelPhoneDates=week=>view().span==='week'?week:[studioPeriod==='base'?week[baseDay]:date];
  function moveDate(delta){
   studioCancel();
-  if(studioPeriod==='base'){
-   baseDay=Math.max(0,Math.min(4,baseDay+delta));
-  }else{
-   let next=E.addDays(date,delta*(getSpan()==='week'?7:1));
-   date=next;
-  }
+  if(studioPeriod==='base')baseDay=Math.max(0,Math.min(4,baseDay+delta));
+  else date=E.addDays(date,delta*(view().span==='week'?7:1));
   render();
  }
  function updateSelection(){
-  const hint=$('#studio-hint');
   const bar=$('#phone-selection');
   if(!bar)return;
   const lesson=studioRows.find(row=>row.id===studioPick?.id);
   bar.hidden=!lesson;
-  if(lesson)bar.querySelector('span').textContent=studioBrief(lesson)+' · Выберите ячейку';
-  if(hint)hint.hidden=true;
+  document.body.toggleAttribute('data-picking',!!lesson);
+  if(lesson){
+   bar.querySelector('strong').textContent=studioBrief(lesson);
+   bar.querySelector('small').textContent=(lesson.slot?lesson.slot+'-й урок · ':'')+'Выберите новое место';
+  }
  }
  const oldTake=studioTake,oldCancel=studioCancel;
  studioTake=function(id){oldTake(id);updateSelection()};
@@ -44,103 +37,231 @@
   if(value&&route==='schedule')statusTimer=setTimeout(()=>showMessage(''),3600);
  };
 
+ // Measure the actual lanes rather than assuming particular grade names.
+ function rowWeights(matrix){
+  return [...matrix.tBodies[0].rows].map(row=>{
+   if(studioAxis==='teachers')return 1;
+   let lanes=1;
+   for(const cell of row.cells)lanes=Math.max(lanes,cell.__studioParts||1);
+   return lanes;
+  });
+ }
  function fitMatrix(){
   const grid=$('.studio-grid'),matrix=$('.studio-matrix');
-  if(!grid||!matrix)return;
-  const count=Math.max(1,studioEntities.length),columns=studioSlots*studioDates.length;
-  const short=landscape.matches,isTeacher=studioAxis==='teachers';
-  const entity=isTeacher?(size==='fit'?short?100:91:122):size==='fit'?40:52;
-  const column=size==='fit'?Math.max(columns>10?15:25,Math.floor((grid.clientWidth-entity)/columns)):isTeacher?74:54;
-  const head=short?17:20,footer=size==='fit'?0:short?17:21;
-  const row=size==='fit'?Math.max(short?19:10,Math.floor((grid.clientHeight-2*head-footer-1)/count)):38;
-  matrix.style.setProperty('--phone-entity',entity+'px');
-  matrix.style.setProperty('--phone-column',column+'px');
-  matrix.style.setProperty('--phone-row',row+'px');
-  matrix.style.setProperty('--phone-head',head+'px');
-  matrix.style.setProperty('--phone-footer',footer+'px');
-  matrix.style.setProperty('--phone-font',size==='fit'?Math.max(8,Math.min(13,Math.floor(Math.min(row*.58,column*.56))))+'px':'14px');
+  if(!grid||!matrix||!grid.clientWidth)return;
+  const {size}=view(),fit=size==='fit',detail=size==='detail',short=landscape.matches;
+  const columns=studioSlots*studioDates.length;
+  const teacher=studioAxis==='teachers';
+  const entity=teacher?(detail?124:short?108:Math.min(104,grid.clientWidth*.29)):detail?58:42;
+  const column=Math.max(detail?(teacher?76:61):columns>10?(fit?14:36):23,(grid.clientWidth-entity-1)/columns);
+  const head=short?18:21,footer=detail&&['teachers','rooms'].includes(studioAxis)?24:0;
+  const lanes=matrix.phoneLanes||[],weights=lanes.map(count=>1+(count-1)*.58);
+  const available=grid.clientHeight-2*head-footer-1;
+  const unit=Math.min(48,available/Math.max(1,weights.reduce((a,b)=>a+b,0)));
+  const rows=lanes.map((count,i)=>fit?Math.max(short?17:10,Math.floor(unit*weights[i]*10)/10):
+   (detail?46:32)+(count-1)*(detail?27:19));
+  const dims={entity,column,head,footer,font:fit?Math.max(9,Math.min(13,unit*.77,column*.62)):detail?15:13};
+  for(const [key,num] of Object.entries(dims))matrix.style.setProperty('--phone-'+key,num+'px');
+  matrix.style.setProperty('--phone-tracks',rows.map(n=>n+'px').join(' ')||'0px');
+  matrix.style.setProperty('--columns',columns);
+  matrix.style.setProperty('--slots',studioSlots);
+  matrix.classList.add('phone-sized');
  }
-
+ const observer=new ResizeObserver(fitMatrix);
+ // The desktop fitter rewrites tracks on every orientation change. The only
+ // desktop-sized content still used on Android is the optional reserve.
+ const fitReserve=studioFit;
+ studioFit=function(){if(document.body.dataset.drawer)fitReserve()};
+ function changeScale(size,anchor){
+  const grid=$('.studio-grid');
+  const mid=grid.getBoundingClientRect().top+grid.clientHeight*.5;
+  const row=anchor||$('.studio-matrix .picked')?.closest('tr')?.querySelector('th')||
+   $$('[data-row-head]').find(th=>th.getBoundingClientRect().bottom>=mid);
+  const cell=$('.studio-matrix .picked')?.closest('td');
+  view().size=size;
+  $('#phone-size').value=size;
+  document.body.dataset.phoneSize=size;
+  fitMatrix();
+  if(row)grid.scrollTop+=row.getBoundingClientRect().top-mid+row.offsetHeight/2;
+  if(cell){
+   const rect=cell.getBoundingClientRect(),box=grid.getBoundingClientRect();
+   grid.scrollLeft+=(rect.left+rect.right-box.left-box.right)/2;
+  }else grid.scrollLeft=0;
+ }
+ function revealRow(th){
+  changeScale(view().size==='fit'?'read':view().size,th);
+  $('.phone-highlight')?.classList.remove('phone-highlight');
+  th.parentElement.classList.add('phone-highlight');
+ }
+ function findRow(){
+  dialog('Найти в расписании','<input type="search" id="phone-search" placeholder="Введите имя или номер" aria-label="Поиск по строкам"><div id="phone-results"></div>');
+  const input=$('#phone-search'),result=$('#phone-results');
+  const heads=$$('[data-row-head]');
+  const search=()=>{
+   const term=input.value.trim().toLocaleLowerCase('ru');
+   const list=heads.filter(th=>(th.title+' '+th.textContent).toLocaleLowerCase('ru').includes(term));
+   result.replaceChildren(...list.map(th=>{
+    const button=document.createElement('button');
+    button.textContent=th.title||th.textContent;
+    button.onclick=()=>{$('#dialog').close();revealRow(th)};
+    return button;
+   }));
+   if(!list.length)result.textContent='В видимых строках совпадений нет.';
+  };
+  input.oninput=search;
+  search();
+  input.focus();
+ }
+ function setFocus(value){
+  view().focus=value;
+  document.body.toggleAttribute('data-phone-focus',value);
+  $('#phone-panels').textContent=value?'☰ Панели':'⛶';
+  $('#phone-panels').setAttribute('aria-label',value?'Показать панели':'На весь экран');
+  $('#phone-focus').textContent=value?'Показать панели':'На весь экран';
+  fitMatrix();
+ }
+ function setMenu(open){
+  const menu=$('#phone-options');
+  if(!menu)return;
+  menu.hidden=!open;
+  $('#phone-more').setAttribute('aria-expanded',String(open));
+ }
+ window.parallelPhoneBack=()=>{
+  if(route!=='schedule')return false;
+  if($('#studio-room-menu')){studioCloseRoomMenu();return true}
+  if($('#studio-popover')){studioClosePopup();return true}
+  if($('#phone-options')&&!$('#phone-options').hidden){setMenu(false);return true}
+  if(!studioPick&&!document.body.dataset.drawer&&view().focus){setFocus(false);return true}
+  return false;
+ };
+ function optionsFor(items,current){
+  return Object.entries(items).map(([value,label])=>`<option value="${value}" ${current===value?'selected':''}>${label}</option>`).join('');
+ }
  function renderToolbar(){
   const original=$('.studio-toolbar');
   if(!original)return;
-  const span=getSpan();
+  const {span,size,focus}=view(),day=span==='day',base=studioPeriod==='base';
   const filter=studioTeacherFocus();
-  const existingDate=original.querySelector('#date');
-  const effectiveDate=studioPeriod==='base'?studioDates[0]:date;
-  const range=span==='week'?fmt(studioDates[0])+' — '+fmt(studioDates.at(-1)):'';
+  const dates=base?(day?days[baseDay+1]:'Основа'):date.slice(8)+'.'+date.slice(5,7);
+  const range=day?'':studioDates[0].slice(8)+'.'+studioDates[0].slice(5,7)+' – '+studioDates.at(-1).slice(8)+'.'+studioDates.at(-1).slice(5,7);
   $('#phone-tools')?.remove();
   $('#phone-selection')?.remove();
   original.insertAdjacentHTML('beforebegin',`<div id="phone-tools" class="phone-tools no-print">
+   <button id="phone-panels"></button>
    <div class="phone-date">
-    <button id="phone-prev" aria-label="Предыдущ${span==='day'?'ий день':'ая неделя'}">‹</button>
-    ${studioPeriod==='base'?span==='day'?'<select id="phone-base-day" aria-label="День недели">'+baseNames.map((name,i)=>`<option value="${i}" ${i===baseDay?'selected':''}>${name}</option>`).join('')+'</select>':'<span>Основная неделя</span>':
-      `<input id="phone-date" aria-label="Дата расписания" type="date" value="${h(effectiveDate)}">`}
-    <button id="phone-next" aria-label="Следующ${span==='day'?'ий день':'ая неделя'}">›</button>
+    <button id="phone-prev" aria-label="Предыдущ${day?'ий день':'ая неделя'}" ${base&&(!day||!baseDay)?'disabled':''}>‹</button>
+    ${base?day?'<select id="phone-base-day" aria-label="День недели">'+optionsFor(days.slice(1,6),String(baseDay))+'</select>':'<span>Основа</span>':
+     `<label class="phone-calendar"><span>${h(dates)}</span><input id="phone-date" aria-label="Дата расписания" type="date" value="${h(date)}"></label>`}
+    <button id="phone-next" aria-label="Следующ${day?'ий день':'ая неделя'}" ${base&&(!day||baseDay===4)?'disabled':''}>›</button>
    </div>
-   <select id="phone-axis" aria-label="Строки расписания">${scopes.map((axis,i)=>`<option value="${axis}" ${studioAxis===axis?'selected':''}>${axisNames[i]}</option>`).join('')}</select>
-   <button id="phone-span" title="Переключить день и неделю">${span==='day'?'День':'Неделя'}</button>
-   <button id="phone-size" title="Масштаб расписания">${size==='fit'?'Крупнее':'Уместить'}</button>
+   <select id="phone-axis" aria-label="Строки расписания">${optionsFor(axes,studioAxis)}</select>
+   <button id="phone-span" aria-label="${day?'Показать неделю':'Показать день'}">${day?'День':'Неделя'}</button>
+   <select id="phone-size" aria-label="Масштаб расписания">${optionsFor(scales,size)}</select>
    <button id="phone-more" aria-label="Настройки расписания" aria-expanded="false">⋯</button>
    <div class="phone-options" id="phone-options" hidden>
-    <select id="phone-period" aria-label="Период"><option value="base" ${studioPeriod==='base'?'selected':''}>Основное расписание</option><option value="weeks" ${studioPeriod==='weeks'?'selected':''}>По неделям</option></select>
-    ${studioPeriod==='weeks'?'<button data-phone-target="#studio-today">Сегодня</button><button data-phone-target="#studio-copy-day">Копировать день</button>':''}
+    <button id="phone-find">Найти строку</button>
+    <button id="phone-focus"></button>
+    <select id="phone-period" aria-label="Период">${optionsFor({base:'Основное расписание',weeks:'По неделям'},studioPeriod)}</select>
+    ${base?'':'<button data-phone-target="#studio-today">Сегодня</button><button data-phone-target="#studio-copy-day">Копировать день</button>'}
     <button data-phone-target="#class-choice">Выбор классов</button><button data-phone-target="#display-settings">Вид карточки</button>
     ${studioAxis==='teachers'?'<button data-phone-target="#studio-unfixed-teachers">'+(filter?'Показать всех учителей':'Без строгого кабинета')+'</button>':''}
    </div>
-   ${range?`<span class="phone-range">${h(range)}</span>`:''}
-  </div><div id="phone-selection" class="phone-selection" hidden><span></span><button id="phone-cancel-pick">Отменить выбор</button></div>`);
-  control('phone-prev',()=>moveDate(-1));
-  control('phone-next',()=>moveDate(1));
-  if(existingDate)$('#phone-date').onchange=e=>{studioCancel();date=e.target.value||date;render()};
+   <span class="phone-range">${h(range)}</span>
+   <button id="phone-print">Печать</button><button id="phone-save-now" class="primary">Сохранить</button>
+  </div><div id="phone-selection" class="phone-selection no-print" hidden><span><strong></strong><small></small></span><button id="phone-park">Резерв</button><button id="phone-cancel-pick">Отмена</button></div>`);
+  $('#phone-prev').onclick=()=>moveDate(-1);
+  $('#phone-next').onclick=()=>moveDate(1);
+  if(!base)$('#phone-date').onchange=e=>{studioCancel();date=e.target.value||date;render()};
   if($('#phone-base-day'))$('#phone-base-day').onchange=e=>{studioCancel();baseDay=Number(e.target.value);render()};
   $('#phone-axis').onchange=e=>original.querySelector('[data-studio-axis="'+e.target.value+'"]').click();
   $('#phone-period').onchange=e=>original.querySelector('[data-period="'+e.target.value+'"]').click();
-  control('phone-span',()=>{
-   studioCancel();
-   views[landscape.matches?'landscape':'portrait']=span==='day'?'week':'day';
-   render();
-  });
-  control('phone-size',()=>{size=size==='fit'?'detail':'fit';render()});
-  control('phone-cancel-pick',()=>studioCancel());
-  control('phone-more',()=>{
-   const menu=$('#phone-options');menu.hidden=!menu.hidden;
-   $('#phone-more').setAttribute('aria-expanded',String(!menu.hidden));
-  });
+  $('#phone-span').onclick=()=>{studioCancel();view().span=day?'week':'day';render()};
+  $('#phone-size').onchange=e=>changeScale(e.target.value);
+  $('#phone-cancel-pick').onclick=()=>studioCancel();
+  $('#phone-park').onclick=()=>$('#mobile-reserve').click();
+  $('#phone-more').onclick=()=>setMenu($('#phone-options').hidden);
+  $('#phone-panels').onclick=$('#phone-focus').onclick=()=>{setMenu(false);setFocus(!view().focus)};
+  $('#phone-find').onclick=()=>{setMenu(false);findRow()};
+  $('#studio-print').onclick=()=>showPrint({date:studioPrintDate(),base,view:studioAxis==='teachers'?'teachers':'classes'});
+  $('#phone-print').onclick=()=>$('#studio-print').click();
+  $('#phone-save-now').onclick=()=>$('#save-file').click();
   $$('[data-phone-target]').forEach(button=>button.onclick=()=>{
-   $('#phone-options').hidden=true;
-   $('#phone-more').setAttribute('aria-expanded','false');
+   setMenu(false);
    original.querySelector(button.dataset.phoneTarget)?.click();
   });
-  if(window.ParallelAndroid)$('#phone-tools').classList.toggle('phone-landscape',landscape.matches);
+  setFocus(focus);
   updateSelection();
  }
-
+ function bindMatrix(matrix){
+  matrix.phoneLanes=rowWeights(matrix);
+  // A compact teacher cell prioritises the class, a class cell the subject.
+  // Keep the full accessible name, split lessons and the native room button.
+  const data=new Map(studioRows.map(row=>[row.id,row]));
+  const prefs=studioView();
+  for(const label of matrix.querySelectorAll('.studio-card-text:not([data-compact])')){
+   const card=label.parentElement,lesson=data.get(card.dataset.lesson);
+   if(!lesson)continue;
+   const parts=label.textContent.split(' · ');
+   const name=lookup('classes',lesson.classId)?.name;
+   const index=['teachers','rooms'].includes(studioAxis)&&prefs.className?parts.indexOf(name):-1;
+   const primary=parts.splice(Math.max(0,index),1)[0];
+   label.dataset.compact=primary;
+   if(card.querySelector('[data-room-chip]'))parts.push(card.querySelector('[data-room-chip]').textContent);
+   label.dataset.secondary=parts.join(' · ');
+   card.style.setProperty('--compact-em',studioTextMeasure(primary));
+  }
+  if(matrix.dataset.phoneBound)return;
+  matrix.dataset.phoneBound='true';
+  // A short tap on the day header opens that exact day, including in the base schedule.
+  const heads=[...matrix.tHead.rows[0].cells].slice(1);
+  if(heads.length>1)heads.forEach((th,i)=>{
+   const button=document.createElement('button');
+   button.textContent=th.textContent;
+   button.setAttribute('aria-label','Открыть день '+th.textContent);
+   th.replaceChildren(button);
+   button.onclick=()=>{
+    studioCancel();
+    if(studioPeriod==='base')baseDay=i;else date=studioDates[i];
+    view().span='day';render();
+   };
+  });
+  matrix.addEventListener('click',event=>{
+   const head=event.target.closest('[data-row-head]');
+   if(head){revealRow(head);return}
+   const td=event.target.closest('td[data-entity]');
+   if(!td)return;
+   const cards=[...td.querySelectorAll('[data-lesson]')];
+   // In a narrow cell let the user choose the intended parallel group
+   // without changing the destination semantics of an existing selection.
+   if(!studioPick&&cards.length>1&&view().size!=='detail'){
+    event.preventDefault();event.stopPropagation();
+    dialog('Выберите урок',cards.map((card,i)=>`<button class="phone-lesson" data-part="${i}">${h(card.title)}</button>`).join(''));
+    $$('.phone-lesson').forEach(b=>b.onclick=()=>{
+     $('#dialog').close();
+     studioTake(cards[+b.dataset.part].dataset.lesson);
+    });
+   }else if(studioPick&&event.target.closest('[data-room-chip]')){
+    event.preventDefault();event.stopPropagation();
+    studioPlace(td,event.target.closest('[data-lesson]').dataset.lesson);
+   }
+  },true);
+ }
  const oldRender=render;
  render=function(){
   oldRender();
-  if(route!=='schedule'){shape='';observer?.disconnect();return}
+  observer.disconnect();
+  if(route!=='schedule')return;
+  const grid=$('.studio-grid'),matrix=$('.studio-matrix');
+  if(!grid||!matrix)return;
+  document.body.dataset.phoneSize=view().size;
+  document.body.dataset.phoneSpan=view().span;
+  bindMatrix(matrix);
   renderToolbar();
-  const grid=$('.studio-grid');
-  if(!grid)return;
-  const next=[studioPeriod,studioAxis,studioDates[0],getSpan(),size].join('|');
-  if(shape!==next){grid.scrollTop=0;grid.scrollLeft=0;shape=next}
-  const layout=()=>{
-   document.body.dataset.phoneSize=size;
-   document.body.dataset.phoneSpan=getSpan();
-   fitMatrix();
-  };
-  layout();
-  observer?.disconnect();
-  observer=new ResizeObserver(layout);
   observer.observe(grid);
  };
  landscape.addEventListener('change',()=>{if(route==='schedule'){studioCancel();render()}});
  document.addEventListener('pointerdown',event=>{
-  const menu=$('#phone-options'),button=$('#phone-more');
-  if(menu&&!menu.hidden&&!menu.contains(event.target)&&!button.contains(event.target)){
-   menu.hidden=true;
-   button.setAttribute('aria-expanded','false');
-  }
+  const menu=$('#phone-options');
+  if(menu&&!menu.hidden&&!menu.contains(event.target)&&!$('#phone-more').contains(event.target))setMenu(false);
  });
 })();

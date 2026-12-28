@@ -28,7 +28,7 @@ import (
 //go:embed ui/* ui/fonts/* default-project.json browser-extension/manifest.json browser-extension/*.js browser-extension/README.md
 var bundled embed.FS
 
-const version = "5.4.54"
+const version = "5.4.55"
 const appID = "parallel-school-desktop"
 
 var appStarted = time.Now()

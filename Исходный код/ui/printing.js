@@ -22,12 +22,12 @@ async function createScheduleJPEG(preview,date,view,limit=12000,pixelLimit=32e6)
 }
 showPrint=function(options){
  const {date:initialDate,base=false}=options||{};
- const initialView=typeof options==='string'?options:null;
+ const initialView=typeof options==='string'?options:options?.view;
  const savedLayouts=PrintTools.layouts(settings.printLayout);
  const drafts={...savedLayouts.layouts};
  let prefs={...drafts[initialView==='teachers'||initialView==='classes'?initialView:savedLayouts.view]},drawTimer,allFit=false,exporting=false;
  const native=window.DESKTOP?.native?window.go?.main?.DesktopBridge:null;
- const printVersion=window.DESKTOP?.version||'5.4.54';
+ const printVersion=window.DESKTOP?.version||'5.4.55';
  const shareMax=typeof native?.SendMAXSchedule==='function';
  const shareWeb=typeof native?.OpenChatPhoto==='function'&&typeof native?.ValidateChatDestination==='function';
  const sendMAXWeb=typeof native?.SendMAXWebPhoto==='function';
@@ -134,6 +134,7 @@ showPrint=function(options){
  }
  const stopCancel=event=>{if(exporting)event.preventDefault()};
  modal.classList.add('print-dialog');
+ window.parallelPhonePrint?.(modal);
  const previewResize=new ResizeObserver(fitPreview);
  previewResize.observe(workbench);
  previewResize.observe(previewLabel);
@@ -259,6 +260,10 @@ showPrint=function(options){
   const activeControls=[...modal.querySelectorAll('button:enabled,input:enabled,select:enabled')];
   exporting=true;activeControls.forEach(control=>control.disabled=true);
   try{
+   if(window.parallelPhonePrint){
+    status.textContent='Готовлю '+format+'…';
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   }
    await document.fonts.ready;
    draw();
    if(!classes.length||fit&&!allFit)return;
@@ -289,7 +294,9 @@ showPrint=function(options){
   const saved=PrintTools.layouts(settings.printLayout);
   saved.view=layout.view;saved.layouts[layout.view]={...layout};
   if(JSON.stringify(settings.printLayout)===JSON.stringify(saved))return;
-  settings.printLayout=saved;dirty=true;render();
+  if(window.parallelPhonePreference)window.parallelPhonePreference('printLayout',saved);
+  else{settings.printLayout=saved;dirty=true}
+  render();
  }
  function readControls(){
   if($('#print-date').value&&$('#print-date').value!==printDate){printDate=$('#print-date').value;previewPage=0}
