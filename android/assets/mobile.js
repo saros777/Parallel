@@ -200,11 +200,14 @@
  const originalStatus=renderStatus;
  renderStatus=function(){
   originalStatus();
+  const status=$('#save-state');
   if(!loading&&connected&&!saveError){
-   const status=$('#save-state');
    status.textContent=cloudRef?.conflict?'Конфликт версий':projectModified?(cloudRef?'Правки на телефоне':'Есть правки'):cloudRef?.pendingHash?'Ждёт отправки':projectCloudStatus||(cloudRef?'Яндекс Диск':localRef?.uri?'Файл сохранён':'На телефоне');
    status.classList.toggle('unsaved',!!(projectModified||cloudRef?.conflict||cloudRef?.pendingHash||projectCloudStatus));
   }
+  // WebView otherwise announces the Windows tooltip instead of the current state.
+  status.removeAttribute('title');
+  status.setAttribute('aria-label',status.textContent);
  };
  titles.data=['Файлы','Расписание на телефоне'];
  titles.conflicts[0]='Контроль';titles.history[0]='История';

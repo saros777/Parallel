@@ -25,6 +25,7 @@
   if(lesson){
    bar.querySelector('strong').textContent=studioBrief(lesson);
    bar.querySelector('small').textContent=(lesson.slot?lesson.slot+'-й урок · ':'')+'Выберите новое место';
+   $('#phone-edit-picked').hidden=!$('.studio-matrix .picked');
   }
  }
  const oldTake=studioTake,oldCancel=studioCancel;
@@ -168,7 +169,7 @@
    </div>
    <span class="phone-range">${h(range)}</span>
    <button id="phone-print">Печать</button><button id="phone-save-now" class="primary">Сохранить</button>
-  </div><div id="phone-selection" class="phone-selection no-print" hidden><span><strong></strong><small></small></span><button id="phone-park">Резерв</button><button id="phone-cancel-pick">Отмена</button></div>`);
+  </div><div id="phone-selection" class="phone-selection no-print" hidden><span><strong></strong><small></small></span><button id="phone-edit-picked">Изменить</button><button id="phone-park">Резерв</button><button id="phone-cancel-pick">Отмена</button></div>`);
   $('#phone-prev').onclick=()=>moveDate(-1);
   $('#phone-next').onclick=()=>moveDate(1);
   if(!base)$('#phone-date').onchange=e=>{studioCancel();date=e.target.value||date;render()};
@@ -178,6 +179,10 @@
   $('#phone-span').onclick=()=>{studioCancel();view().span=day?'week':'day';render()};
   $('#phone-size').onchange=e=>changeScale(e.target.value);
   $('#phone-cancel-pick').onclick=()=>studioCancel();
+  $('#phone-edit-picked').onclick=()=>{
+   const picked=$('.studio-matrix .picked');
+   if(picked)openCellMenu(picked);
+  };
   $('#phone-park').onclick=()=>$('#mobile-reserve').click();
   $('#phone-more').onclick=()=>setMenu($('#phone-options').hidden);
   $('#phone-panels').onclick=$('#phone-focus').onclick=()=>{setMenu(false);setFocus(!view().focus)};
@@ -192,6 +197,47 @@
   setFocus(focus);
   updateSelection();
  }
+ function openCellMenu(node){
+  const rect=node.getBoundingClientRect();
+  node.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,
+   clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2}));
+ }
+ // WebView may omit contextmenu for non-selectable text. Handle a stationary
+ // finger once, and swallow the compatibility click after a long press.
+ let press=null,consumed=false;
+ function release(){
+  if(press)clearTimeout(press.timer);
+  press=null;
+ }
+ document.addEventListener('pointerdown',event=>{
+  release();
+  consumed=false;
+  if(event.pointerType!=='touch'||!event.isPrimary)return;
+  const cell=event.target.closest('.studio-matrix td[data-entity]');
+  if(!cell)return;
+  const node=event.target.closest('[data-lesson]')||cell;
+  press={x:event.clientX,y:event.clientY,timer:setTimeout(()=>{
+   release();
+   if(node.isConnected&&!document.hidden&&!projectBusy&&!$('#dialog').open){
+    consumed=true;
+    openCellMenu(node);
+   }
+  },490)};
+ },true);
+ document.addEventListener('pointermove',event=>{
+  if(press&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>9)release();
+ },true);
+ for(const type of ['pointerup','pointercancel','visibilitychange'])document.addEventListener(type,release,true);
+ document.addEventListener('contextmenu',event=>{
+  if(!event.isTrusted||!event.target.closest('.studio-matrix'))return;
+  if(consumed){event.preventDefault();event.stopPropagation()}
+  else if(press){release();consumed=true}
+ },true);
+ document.addEventListener('click',event=>{
+  if(consumed&&event.isTrusted&&event.detail>0){
+   consumed=false;event.preventDefault();event.stopPropagation();
+  }
+ },true);
  function bindMatrix(matrix){
   matrix.phoneLanes=rowWeights(matrix);
   // A compact teacher cell prioritises the class, a class cell the subject.

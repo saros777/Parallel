@@ -86,12 +86,18 @@ def shell(*args):
 
 def screen():
     xml = f"/data/local/tmp/parallel-{TAG}.xml"
-    try:
-        dump = shell(f"uiautomator dump {xml} >/dev/null && cat {xml} && rm {xml}")
-    except RuntimeError as error:
-        if "null root node returned" in str(error) or "could not get idle state" in str(error):
-            return []
-        raise
+    for attempt in range(3):
+        try:
+            dump = shell(f"uiautomator dump {xml} >/dev/null && cat {xml} && rm {xml}")
+            break
+        except RuntimeError as error:
+            if "null root node returned" in str(error) or "could not get idle state" in str(error):
+                return []
+            # Android may reclaim the one-shot uiautomator process at boot.
+            # Retry only reading the hierarchy, never repeat a user gesture.
+            if not str(error).rstrip().endswith("Killed") or attempt == 2:
+                raise
+            time.sleep(1)
     if "<hierarchy" not in dump:
         return []
     return list(ET.fromstring(dump[dump.index("<hierarchy"):]).iter("node"))
@@ -211,6 +217,11 @@ def move_by_touch(source, destination):
     end, _ = center(str(destination))
     if not left < min(start, end) or top >= row:
         raise RuntimeError(f"Bad cell bounds {left} {row} {start} {top} {end}")
+    shell("input", "swipe", start, row, start, row, 800)
+    wait_for("Редактировать урок")
+    tap(wait_for("Закрыть", "×"))
+    wait_for("Пересчёт", "Пересчитать день")
+    print("PASS — stationary long press opened the existing lesson editor")
     print(f"Moving lesson {source} to {destination} by touch")
     shell("input", "tap", start, row)
     time.sleep(.6)
