@@ -1,0 +1,72 @@
+{
+  "version": "5.4.55",
+  "platform": "Android",
+  "package": "ru.parallel.school",
+  "versionCode": 50455,
+  "sourceCommit": "1825525e796a92ee4470232e0973fa110a18c863",
+  "file": "Parallel-5.4.55-android.apk",
+  "sha256": "f9aedf8a66cbd359da2d066213da05b23cd69f77b1306e2f3ed25ae025c0cccf",
+  "signature": {
+    "schemes": [
+      "v2",
+      "v3"
+    ],
+    "certificateSha256": "c623c67dac2ffc6bc75108aa0a8919ee246d28482ed251066194edb5cbb10f41"
+  },
+  "jobs": {
+    "build": {
+      "result": "success",
+      "url": "https://github.com/saros777/Parallel/actions/runs/52409050070/job/162116218298",
+      "scope": "Release certificate and exact signed APK bytes"
+    },
+    "android-upgrade": {
+      "result": "success",
+      "url": "https://github.com/saros777/Parallel/actions/runs/52409050070/job/162116510586",
+      "scope": "Release certificate and exact signed APK bytes"
+    },
+    "scan": {
+      "result": "success",
+      "url": "https://github.com/saros777/Parallel/actions/runs/52409050070/job/162116510613",
+      "scope": "Release certificate and exact signed APK bytes"
+    },
+    "android-14": {
+      "result": "success",
+      "url": "https://github.com/saros777/Parallel/actions/runs/52408989293/job/162116013745",
+      "scope": "Test certificate, same APK sources"
+    }
+  },
+  "android14Emulator": [
+    "installed the signed APK over 5.4.54 and verified recovery of edits",
+    "local .parallel file open and in-place update, no duplicate",
+    "print preview, settings, export menu and back",
+    "landscape week and return to portrait day",
+    "manual long press and touch edit, day recalculation, reopen, no repeated proposals"
+  ],
+  "defenderOnWindowsRunner": {
+    "apkDetections": 0,
+    "assets/app.jsDetections": 0,
+    "scope": "Only the exact submitted bytes on the verification runner. No guarantee for other devices or definition versions."
+  },
+  "chromiumTestsWithPackagedAssetsAndSimulatedBridge": {
+    "fixture": "Synthetic data, 25 classes, 42 teachers",
+    "portrait": "320x660, 360x748, 393x790, 412x825 CSS pixels, eight periods",
+    "landscape": "823x360 and 866x394 CSS pixels, five weekdays with eight periods each, vertical scrolling",
+    "interactions": [
+      "selection without moving rows",
+      "multiple lessons in the same cell",
+      "long press and scroll without text selection",
+      "row search and three scales",
+      "all six directory tabs",
+      "print preferences and navigation without marking the file modified",
+      "local recovery of unsaved edits"
+    ],
+    "exports": "Three-page A4 PDF, DOCX with three tables, JPEG and identical share payload",
+    "cloud": "Simulated Yandex Disk service with two desktop sessions and the Android UI. Verified auto-refresh after print layout changes, offline retry, conflict handling and separate documents."
+  },
+  "notTested": [
+    "User's Infinix handset",
+    "User's Yandex Disk",
+    "Physical printer",
+    "Delivery to a messaging app"
+  ]
+}
