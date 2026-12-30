@@ -1,0 +1,114 @@
+{
+  "version": "5.4.56",
+  "sourceCommit": "4b5f76866c8a61b9171ef354da51c441ccaddb55",
+  "os": "Microsoft Windows NT 10.0.26100.0",
+  "installerFormat": "Windows Installer MSI",
+  "installerScripts": "none",
+  "applicationSignature": "NotSigned: no publisher code-signing certificate provided",
+  "sampleSubmission": "disabled; antivirus remains active",
+  "originalDetection": "5.1: Trojan:Win32/Wacatac.B!ml; cause unconfirmed; installer withdrawn",
+  "priorInstallerAlert": "5.4.47: Trojan:Script/Ulthar.A!ml on one Windows PC. Cause unconfirmed. Do not restore or exempt detected files.",
+  "verificationScope": "Defender on-demand scans on this test VM do not guarantee the outcome of real-time checks on other devices.",
+  "checks": {
+    "defenderInstallerAndExecutables": "passed; files retain Internet zone mark",
+    "msiInstallAndInstalledPayloadScan": "passed",
+    "secondInstanceDocumentRequest": "passed; second process exited, first window activated the queued document",
+    "firstInstalledLaunch": {
+      "observedReadyMs": 10279,
+      "stateJSONBytes": 125542,
+      "statePackMs": 0,
+      "elapsedMs": 9768,
+      "stateReadMs": 1,
+      "stateIPCBytes": 17736,
+      "frontend": {
+        "bootMs": 644,
+        "domReadyMs": 716.2999999999884,
+        "fetchMs": 11.799999999988358,
+        "jsonMs": 0.7999999999883585,
+        "normalizeMs": 1.1000000000349246,
+        "renderMs": 58.59999999997672,
+        "renderSignal": "animation-frame",
+        "signalMs": 1363.899999999965,
+        "visibility": "visible"
+      }
+    },
+    "regularLaunch": {
+      "observedReadyMs": 1812,
+      "stateJSONBytes": 125542,
+      "statePackMs": 3,
+      "elapsedMs": 1504,
+      "stateReadMs": 0,
+      "stateIPCBytes": 17720,
+      "frontend": {
+        "bootMs": 271.70000000001164,
+        "domReadyMs": 399.1000000000349,
+        "fetchMs": 13.799999999988358,
+        "jsonMs": 1,
+        "normalizeMs": 1.1000000000349246,
+        "renderMs": 111.5,
+        "renderSignal": "animation-frame",
+        "signalMs": 957.7000000000116,
+        "visibility": "visible"
+      }
+    },
+    "msiVersionedShortcuts": "passed; native launches checked from Desktop and Start Menu shortcuts",
+    "msiVersionedShortcutsOnUpgrade": "passed; upgraded from Parallel-5.4.55-x64.msi, previous shortcuts removed, workspace preserved",
+    "applicationZipDefenderScan": "passed; portable archive and extracted executables",
+    "withoutInstallationLaunch": {
+      "observedReadyMs": 1381,
+      "stateJSONBytes": 125542,
+      "statePackMs": 1,
+      "elapsedMs": 1115,
+      "stateReadMs": 1,
+      "stateIPCBytes": 17720,
+      "frontend": {
+        "bootMs": 134.40000000002328,
+        "domReadyMs": 206.70000000001164,
+        "fetchMs": 12.799999999988358,
+        "jsonMs": 1.2000000000116415,
+        "normalizeMs": 1.2999999999883585,
+        "renderMs": 57,
+        "renderSignal": "animation-frame",
+        "signalMs": 703.4000000000233,
+        "visibility": "visible"
+      }
+    },
+    "installedNativeWindowIpcClose": "passed; verified fictional recurring timetable; no HTTP listener",
+    "afterRepairViaFileAssociation": {
+      "observedReadyMs": 1360,
+      "stateJSONBytes": 125602,
+      "statePackMs": 1,
+      "elapsedMs": 1119,
+      "stateReadMs": 1,
+      "stateIPCBytes": 17824,
+      "frontend": {
+        "bootMs": 170,
+        "domReadyMs": 239.59999999997672,
+        "fetchMs": 12.699999999953434,
+        "jsonMs": 1.2000000000116415,
+        "normalizeMs": 1.400000000023283,
+        "renderMs": 54.29999999998836,
+        "renderSignal": "animation-frame",
+        "signalMs": 735,
+        "visibility": "visible"
+      }
+    },
+    "msiRepairAndExistingWorkspace": "passed",
+    "msiUninstallPreservesWorkspace": "passed",
+    "portableWindows11Arm64": "passed; same native ARM64 executable launched, rendered and closed under Windows 11 Arm"
+  },
+  "defender": {
+    "engine": "1.1.26110.12",
+    "platform": "4.18.26110.10",
+    "realTimeProtectionEnabled": false,
+    "signatures": "1.469.46.0",
+    "signaturesUpdated": "2026-12-30T16:37:44.0000000Z"
+  },
+  "startupBudgetsMs": {
+    "regularLaunch": 5000,
+    "fileAssociation": 8000,
+    "firstWebViewProfile": 20000
+  },
+  "verdict": "All specified checks passed in this environment. This does not clear the reported 5.1 detection or guarantee identical results on another device.",
+  "completedUtc": "2026-12-30T23:40:25.3769944Z"
+}
