@@ -1,4 +1,4 @@
-name: Signed Android 5.4.55 security review
+name: Signed Android 5.4.56 security review
 on:
   push:
     branches: [codex/android-apk-security-review]
@@ -19,7 +19,7 @@ jobs:
         with:
           persist-credentials: false
           path: source
-          ref: 1825525e796a92ee4470232e0973fa110a18c863
+          ref: 4b5f76866c8a61b9171ef354da51c441ccaddb55
       - name: Reproduce the locally signed APK and verify its byte-for-byte identity
         shell: bash
         run: |
@@ -42,20 +42,20 @@ jobs:
           import bsdiff4
           directory = Path(sys.argv[1])
           aligned = (directory / "unsigned.apk").read_bytes()
-          expected_unsigned = "6f28f0b20527b06089a594b2f2362eccd0f249c83d5d97a01d82a218504122c8"
+          expected_unsigned = "6afdf84bb9b2bdbbb5f0758426752f7a608ee0910aa5112390f21e78f17d7f09"
           if hashlib.sha256(aligned).hexdigest() != expected_unsigned:
               print(f"Aligned APK SHA-256: {hashlib.sha256(aligned).hexdigest()}", file=sys.stderr)
-          signing_delta = Path("verification/android-verification/android-5.4.55-signing.patch").read_bytes()
+          signing_delta = Path("verification/android-verification/android-5.4.56-signing.patch").read_bytes()
           signed = bsdiff4.patch(aligned, signing_delta)
-          if hashlib.sha256(signed).hexdigest() != "f9aedf8a66cbd359da2d066213da05b23cd69f77b1306e2f3ed25ae025c0cccf":
+          if hashlib.sha256(signed).hexdigest() != "26737506a9a7b08d83d06a070ed675279ab14d706d251fa37860677221150d97":
               raise SystemExit("The candidate does not match the exact signed release APK")
-          (directory / "Parallel-5.4.55-android.apk").write_bytes(signed)
+          (directory / "Parallel-5.4.56-android.apk").write_bytes(signed)
           PY
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/Parallel-5.4.55-android.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/Parallel-5.4.56-android.apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: apk-for-defender
-          path: ${{ runner.temp }}/Parallel-5.4.55-android.apk
+          path: ${{ runner.temp }}/Parallel-5.4.56-android.apk
           retention-days: 1
   scan:
     needs: build
@@ -109,13 +109,13 @@ jobs:
           if (-not $scanner) { throw 'Defender scan command unavailable' }
           $folder = Join-Path $env:RUNNER_TEMP 'parallel-apk-review'
           New-Item -Type Directory -Path $folder | Out-Null
-          $candidate = 'Parallel-5.4.55-android.apk'
-          $sourceUrl = 'https://raw.githubusercontent.com/saros777/Parallel/codex/parallel-5.4-files/releases/5.4.55/Parallel-5.4.55-android.apk'
+          $candidate = 'Parallel-5.4.56-android.apk'
+          $sourceUrl = 'https://raw.githubusercontent.com/saros777/Parallel/codex/parallel-5.4-files/releases/5.4.56/Parallel-5.4.56-android.apk'
           $samples = @(
             @{
               File = $candidate
               Url = $sourceUrl
-              SHA256 = 'f9aedf8a66cbd359da2d066213da05b23cd69f77b1306e2f3ed25ae025c0cccf'
+              SHA256 = '26737506a9a7b08d83d06a070ed675279ab14d706d251fa37860677221150d97'
             }
           )
           Add-Type -TypeDefinition @'
@@ -243,7 +243,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          ref: 1825525e796a92ee4470232e0973fa110a18c863
+          ref: 4b5f76866c8a61b9171ef354da51c441ccaddb55
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: apk-for-defender
@@ -277,7 +277,7 @@ jobs:
           disk.dataPartition.size=4G
           AVD
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx parallel34
-      - name: Install 5.4.54 and verify an in-place update with the released signing key
+      - name: Install 5.4.55 and verify an in-place update with the released signing key
         run: |
           set -euo pipefail
           adb start-server
@@ -295,11 +295,11 @@ jobs:
           adb shell settings put global animator_duration_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell dumpsys webviewupdate | sed -n "1,15p"
-          old="$RUNNER_TEMP/Parallel-5.4.54-android.apk"
-          curl -fsSL 'https://raw.githubusercontent.com/saros777/Parallel/14be80f1d5610f4ff4ee75788c58117836598ba1/releases/5.4.54/Parallel-5.4.54-android.apk' -o "$old"
-          printf '%s  %s\n' 3b57fd90d8e7f4d99613ea5cc631fed248ab0cec76b52a35aedd1e33281b0e3e "$old" | sha256sum --check
+          old="$RUNNER_TEMP/Parallel-5.4.55-android.apk"
+          curl -fsSL 'https://raw.githubusercontent.com/saros777/Parallel/0851cb018e244cce31cae074b9d25245b0b68cc5/releases/5.4.55/Parallel-5.4.55-android.apk' -o "$old"
+          printf '%s  %s\n' f9aedf8a66cbd359da2d066213da05b23cd69f77b1306e2f3ed25ae025c0cccf "$old" | sha256sum --check
           adb install "$old"
-          export PARALLEL_UPGRADE_APK="$RUNNER_TEMP/apk-for-upgrade/Parallel-5.4.55-android.apk"
+          export PARALLEL_UPGRADE_APK="$RUNNER_TEMP/apk-for-upgrade/Parallel-5.4.56-android.apk"
           python3 - <<'PY'
           from pathlib import Path
           p = Path("android/test_emulator.py")
@@ -309,9 +309,9 @@ jobs:
           updated = original.splitlines()[0] + """
               adb("install", "-r", os.environ["PARALLEL_UPGRADE_APK"])
               version = shell("dumpsys", "package", APP)
-              if "versionName=5.4.55" not in version:
-                  raise RuntimeError("The release APK did not update 5.4.54")
-              print("PASS — installed signed Android 5.4.55 over signed Android 5.4.54")
+              if "versionName=5.4.56" not in version:
+                  raise RuntimeError("The release APK did not update 5.4.55")
+              print("PASS — installed signed Android 5.4.56 over signed Android 5.4.55")
           """ + original.splitlines()[1]
           assert script.count(original) == 1
           p.write_text(script.replace(original, updated))
