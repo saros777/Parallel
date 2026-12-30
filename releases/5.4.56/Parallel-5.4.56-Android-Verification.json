@@ -1,0 +1,77 @@
+{
+  "version": "5.4.56",
+  "platform": "Android",
+  "package": "ru.parallel.school",
+  "versionCode": 50456,
+  "sourceCommit": "afd2b312b4b610483e524a025042f4931a2a05b8",
+  "file": "Parallel-5.4.56-android.apk",
+  "sha256": "0ee15a48cfc00ef85b6e1a151b27b081cff3bd814ad739137bc9ac75a78b290b",
+  "signature": {
+    "schemes": [
+      "v2",
+      "v3"
+    ],
+    "certificateSha256": "c623c67dac2ffc6bc75108aa0a8919ee246d28482ed251066194edb5cbb10f41"
+  },
+  "jobs": {
+    "android-14": {
+      "result": "success",
+      "url": "https://github.com/saros777/Parallel/actions/runs/52856683282/job/163627626661",
+      "scope": "Same source with ephemeral test certificate"
+    },
+    "build": {
+      "result": "success",
+      "url": "https://github.com/saros777/Parallel/actions/runs/52856803437/job/163628038304",
+      "scope": "Release certificate and exact signed APK bytes"
+    },
+    "android-upgrade": {
+      "result": "success",
+      "url": "https://github.com/saros777/Parallel/actions/runs/52856803437/job/163648759838",
+      "scope": "Release certificate and exact signed APK bytes"
+    },
+    "scan": {
+      "result": "success",
+      "url": "https://github.com/saros777/Parallel/actions/runs/52856803437/job/163648759844",
+      "scope": "Release certificate and exact signed APK bytes"
+    }
+  },
+  "android14Emulator": [
+    "installed the signed APK over 5.4.55 and verified recovery of edits",
+    "local .parallel file open and in-place update, no duplicate",
+    "print preview, settings, export menu and back",
+    "landscape week and return to portrait day",
+    "manual long press and touch edit, day recalculation, reopen, no repeated proposals",
+    "undo and redo, including a save between the two operations",
+    "tap a room in the Teachers grid and verify the changed room in the saved file"
+  ],
+  "defenderOnWindowsRunner": {
+    "apkDetections": 0,
+    "assets/app.jsDetections": 0,
+    "scope": "Only the exact submitted bytes on the verification runner. No guarantee for other devices or definition versions."
+  },
+  "chromiumTestsWithPackagedAssetsAndSimulatedBridge": {
+    "fixture": "Synthetic data, 25 classes, 42 teachers",
+    "portrait": "320x640, 360x748, 393x790 CSS pixels, eight periods in overview",
+    "landscape": "823x360 and 830x360 CSS pixels, five weekdays with eight periods each, vertical scrolling",
+    "interactions": [
+      "Undo and Redo of manual timetable exchanges and room edits, recovery, save, reopen, scoped history, discarding a redo branch, eight viewport sizes",
+      "teacher room shortcut, room change, pick and cancel with row and period guides",
+      "selection without moving rows",
+      "both room buttons for concurrent lessons in the same cell, verified each room independently",
+      "long press and scroll without text selection",
+      "row search and three scales",
+      "all six directory tabs",
+      "print preferences and navigation without marking the file modified",
+      "local recovery of unsaved edits"
+    ],
+    "exports": "Generated PDF, DOCX, JPEG and JPEG sharing payload",
+    "cloud": "Simulated Yandex Disk service with two desktop sessions and the Android UI, 13 scenarios including Android Undo and Redo, reload across documents, retry, conflict and duplicate prevention."
+  },
+  "javaTestsWithSimulatedApi": "Android YandexDrive on the JVM with fixture HTTP replies. Startup vs active project, server timestamps in different time zones, history, transfer hosts and redirects, checksum, stale-write prevention, retry without duplication, account and Client ID boundaries.",
+  "notTested": [
+    "User's Infinix handset",
+    "User's Yandex Disk",
+    "Physical printer",
+    "Delivery to a messaging app"
+  ]
+}
