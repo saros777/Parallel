@@ -253,9 +253,19 @@ def reopen_document(name):
     raise RuntimeError(f"DocumentsUI did not open {name}")
 
 
+def history_action(redo=False):
+    names = ("Повторить отменённое действие", "Повторить") if redo else ("Отменить действие", "Отменить")
+    button = wait_for(*names)
+    if button.get("enabled") != "true":
+        raise RuntimeError(f"Disabled history action: {names[0]}")
+    tap(button)
+
+
 def manual_and_reopen(folder):
     # A manually introduced gap must not be silently closed by the optimizer.
     move_by_touch(3, 4)
+    history_action()
+    history_action(redo=True)
     tap(wait_for("Пересчитать день", "Пересчёт"))
     tap(wait_for("Рассчитать предложения"))
     tap(wait_for("Применить 1 изменений", "Применить 1 изменение"))
@@ -274,6 +284,7 @@ def manual_and_reopen(folder):
 
 
 def check_teacher_room(folder):
+    before = verify(folder / SOURCE)
     tap(wait_for("Строки расписания", "Классы"))
     tap(wait_for("Учителя"))
     wait_for("Учитель")
@@ -298,11 +309,22 @@ def check_teacher_room(folder):
     shell("input", "tap", left + (right - left) * 3 // 4, y)
     tap(wait_for("Без кабинета"))
     wait_for("Есть правки")
+    history_action()
+    update_original(folder)
+    undone = verify(folder / SOURCE)
+    for key in ("overrides", "absences", "history", "baseSchedule"):
+        if undone[key] != before[key]:
+            raise RuntimeError(f"Undo did not restore {key} after a room change")
+    history_action(redo=True)
+    wait_for("Есть правки")
     update_original(folder, check_change=True)
     state = verify(folder / SOURCE)
     changed = state["overrides"]["l3@2026-12-21"]
     if changed.get("roomMode") != "manual" or changed.get("roomId") is not None:
         raise RuntimeError(f"Room edit missed the tapped lesson: {changed}")
+    if len(state["history"]) != len(before["history"]) + 1:
+        raise RuntimeError("Redo must reapply exactly one room edit")
+    print("PASS — Undo, save and verify prior state, Redo, save and verify exactly one change")
     print("PASS — one tap on teacher room, no unintended move, saved in the same file")
 
 

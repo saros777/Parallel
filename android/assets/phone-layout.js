@@ -1,6 +1,7 @@
 /* Mobile presentation of the shared editor. Scale and panels are device-local. */
 (()=>{
  const landscape=matchMedia('(orientation: landscape)');
+ const wide=matchMedia('(min-width:560px)');
  const axes={classes:'Классы',teachers:'Учителя',rooms:'Кабинеты',general:'Общее'};
  const scales={fit:'Обзор',read:'По ширине',detail:'Крупно'};
  const views={
@@ -22,6 +23,9 @@
   const lesson=studioRows.find(row=>row.id===studioPick?.id);
   bar.hidden=!lesson;
   document.body.toggleAttribute('data-picking',!!lesson);
+  // An exchange can leave the displaced lesson in hand. The user can
+  // reverse that exchange immediately, or just cancel the new selection.
+  placeHistory(view().focus&&wide.matches,!!lesson);
   if(lesson){
    const room=lesson.roomId?PrintTools.roomNumber(roomName(lesson.roomId)):'—';
    bar.querySelector('strong').textContent=[lookup('classes',lesson.classId)?.name,studioSubject(lesson),studioGroup(lesson)].filter(Boolean).join(' · ');
@@ -36,6 +40,11 @@
  const showMessage=message;
  message=function(value){
   clearTimeout(statusTimer);
+  // Let TalkBack announce the result without shifting the grid or the buttons.
+  if(route==='schedule'&&/^(Отменено|Повторено): /.test(value)&&$('#phone-history-result')){
+   $('#phone-history-result').textContent=value;
+   value='';
+  }
   // A confirmation above the table used to move all touch targets twice.
   if(route==='schedule'&&['Перенос урока.','Обмен уроками.','Изменение кабинета.','Кабинет учителя на день.'].includes(value))value='';
   showMessage(value);
@@ -58,7 +67,7 @@
   const columns=studioSlots*studioDates.length;
   const teacher=studioAxis==='teachers';
   const entity=teacher?(detail?124:short?108:Math.min(106,grid.clientWidth*.255)):detail?58:42;
-  const column=Math.max(detail?(teacher?76:61):columns>10?(fit?14:36):23,(grid.clientWidth-entity-1)/columns);
+  const column=Math.max(detail?(teacher?76:61):columns>10?(fit&&short?11:fit?14:36):23,(grid.clientWidth-entity-1)/columns);
   const head=short?18:fit&&grid.clientHeight<470?15:21,footer=detail&&['teachers','rooms'].includes(studioAxis)?24:0;
   const lanes=matrix.phoneLanes||[],weights=lanes.map(count=>1+(count-1)*.58);
   const available=grid.clientHeight-2*head-footer-1;
@@ -119,9 +128,35 @@
   search();
   input.focus();
  }
+ // Keep the editor's actual buttons, handlers and scoped undo/redo stacks.
+ // In the wide full-screen layout the bottom bar is hidden.
+ function placeHistory(top,picking=false){
+  const undoButton=$('#studio-undo'),redoButton=$('#studio-redo');
+  if(!undoButton||!redoButton)return;
+  const inSelection=picking&&(!undoButton.disabled||!redoButton.disabled);
+  const anchor=inSelection?$('#phone-edit-picked'):top?$('#phone-print'):$('#mobile-reserve');
+  if(!anchor||redoButton.nextElementSibling===anchor)return;
+  anchor.before(undoButton,redoButton);
+ }
+ function labelHistory(){
+  for(const [id,short,label,entries] of [
+   ['studio-undo','Отменить','Отменить действие',db.history],
+   ['studio-redo','Повторить','Повторить отменённое действие',studioRedo]
+  ]){
+   const button=document.getElementById(id),entry=entries[studioHistoryIndex(entries)];
+   if(!button.classList.contains('phone-history')){
+    button.classList.add('phone-history');
+    button.innerHTML=`<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3 10l6 6M3 10h10c5 0 8 3 8 9"/></svg><span>${short}</span>`;
+    button.setAttribute('aria-label',label);
+   }
+   button.disabled=!entry;
+   button.title=entry?.label?label+' · '+entry.label:label;
+  }
+ }
  function setFocus(value){
   view().focus=value;
   document.body.toggleAttribute('data-phone-focus',value);
+  placeHistory(value&&wide.matches,!!studioPick);
   $('#phone-panels').textContent=value?'☰ Панели':'⛶';
   $('#phone-panels').setAttribute('aria-label',value?'Показать панели':'На весь экран');
   $('#phone-focus').textContent=value?'Показать панели':'На весь экран';
@@ -151,6 +186,8 @@
   const filter=studioTeacherFocus();
   const dates=base?(day?days[baseDay+1]:'Основа'):date.slice(8)+'.'+date.slice(5,7);
   const range=day?'':studioDates[0].slice(8)+'.'+studioDates[0].slice(5,7)+' – '+studioDates.at(-1).slice(8)+'.'+studioDates.at(-1).slice(5,7);
+  // The desktop renderer can reuse the existing toolbar across edits.
+  placeHistory(false);
   $('#phone-tools')?.remove();
   $('#phone-selection')?.remove();
   original.insertAdjacentHTML('beforebegin',`<div id="phone-tools" class="phone-tools no-print">
@@ -174,6 +211,7 @@
     ${studioAxis==='teachers'?'<button data-phone-target="#studio-unfixed-teachers">'+(filter?'Показать всех учителей':'Без строгого кабинета')+'</button>':''}
    </div>
    <span class="phone-range">${h(range)}</span>
+   <span id="phone-history-result" role="status" aria-atomic="true"></span>
    <button id="phone-print">Печать</button><button id="phone-save-now" class="primary">Сохранить</button>
   </div><div id="phone-selection" class="phone-selection no-print" hidden><span><strong></strong><small></small></span><button id="phone-edit-picked">Изменить</button><button id="phone-park">Резерв</button><button id="phone-cancel-pick">Отмена</button></div>`);
   $('#phone-prev').onclick=()=>moveDate(-1);
@@ -185,6 +223,7 @@
   $('#phone-span').onclick=()=>{studioCancel();view().span=day?'week':'day';render()};
   $('#phone-size').onchange=e=>changeScale(e.target.value);
   $('#phone-cancel-pick').onclick=()=>studioCancel();
+  $('#phone-cancel-pick').setAttribute('aria-label','Снять выделение урока');
   $('#phone-edit-picked').onclick=()=>{
    const picked=$('.studio-matrix .picked');
    if(picked)openCellMenu(picked);
@@ -200,6 +239,7 @@
    setMenu(false);
    original.querySelector(button.dataset.phoneTarget)?.click();
   });
+  labelHistory();
   setFocus(focus);
   updateSelection();
  }
@@ -345,6 +385,7 @@
   observer.observe(grid);
  };
  landscape.addEventListener('change',()=>{if(route==='schedule'){studioCancel();render()}});
+ wide.addEventListener('change',()=>{if(route==='schedule')placeHistory(view().focus&&wide.matches,!!studioPick)});
  document.addEventListener('pointerdown',event=>{
   const menu=$('#phone-options');
   if(menu&&!menu.hidden&&!menu.contains(event.target)&&!$('#phone-more').contains(event.target))setMenu(false);
