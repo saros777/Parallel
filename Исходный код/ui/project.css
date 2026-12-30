@@ -36,6 +36,9 @@
 .yandex-account{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .yandex-section{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
 .yandex-section h3{margin:0 0 8px}
+#save-state[role=button],.yandex-section summary{cursor:pointer}
+#save-state[role=button]:hover{text-decoration:underline}
+.yandex-warning{padding:10px;border-radius:6px;background:#fff3db;color:#704205;overflow-wrap:anywhere}
 .yandex-actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
 .yandex-oauth-details{margin:12px 0}
 .yandex-oauth-details .field{margin-top:8px}

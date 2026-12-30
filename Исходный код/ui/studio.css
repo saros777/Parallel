@@ -33,6 +33,15 @@
 .studio-card.lesson.forced{box-shadow:none}.studio-card.lesson.picked{outline:2px dashed #245acf;outline-offset:-2px;opacity:1}
 .studio-matrix th.studio-hover-head{background:#d6e8ff;color:#143d73}
 .studio-matrix th.target-ok{background:#c3ead6;color:#124e2e}.studio-matrix th.target-bad{background:#f7c5cd;color:#881f31}
+.studio-matrix :is(.studio-guide-row td,td.studio-guide-col) .studio-stack{position:relative}
+.studio-matrix :is(.studio-guide-row td,td.studio-guide-col) .studio-stack::after{
+ content:"";position:absolute;inset:0;pointer-events:none;background:rgba(51,111,204,.105);
+ border:0 solid rgba(32,85,162,.43);
+}
+.studio-matrix .studio-guide-row td .studio-stack::after{border-block-width:1px}
+.studio-matrix td.studio-guide-col .studio-stack::after{border-inline-width:1px}
+.studio-matrix .studio-guide-row td.studio-guide-col .studio-stack::after{background:#2864cc15;border-color:#204f9f;box-shadow:inset 0 0 0 1px #fff9}
+.studio-matrix .studio-guide-row th,.studio-matrix th.studio-guide-col{box-shadow:inset 0 0 0 1.5px #3264a9;font-weight:700}
 .studio-matrix td:focus-visible{outline:2px solid #255ece;outline-offset:-2px}
 .studio-tray{border:1px solid var(--line);background:var(--surface);min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column}
 .studio-tray>header{display:flex;align-items:center;gap:6px;justify-content:space-between;flex-shrink:0;padding:3px 5px;min-height:30px;height:30px;border-bottom:1px solid var(--line);font-size:11px}
@@ -94,6 +103,10 @@
 #studio-room-menu button.room-busy{background:#fff1e0;border-color:#d8ac6e;color:#713c09}
 #studio-room-menu button.room-forbidden{background:#edeff3;color:#495365}
 #studio-room-menu button.active:not(:disabled){outline:2px solid #245dc5;outline-offset:-2px}
+.studio-room-key{display:flex;justify-content:space-around;align-items:center;font-size:11px;gap:3px}
+.studio-room-key span::before{content:"";display:inline-block;vertical-align:middle;width:9px;height:9px;border-radius:2px;margin-right:4px;background:#edeff3;border:1px solid #a9b1bf}
+.studio-room-key span:first-child::before{background:#e1f6e9;border-color:#6bb88a}
+.studio-room-key span:nth-child(2)::before{background:#fff1e0;border-color:#d8ac6e}
 .room-free-key{color:#187044;font-weight:600}
 #studio-unfixed-teachers.active{background:#e4edff;color:#17469d;border-color:#8babdb}
 .studio-matrix tbody th,.studio-matrix tfoot th{position:sticky;left:0;z-index:1}

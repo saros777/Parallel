@@ -23,8 +23,10 @@
   bar.hidden=!lesson;
   document.body.toggleAttribute('data-picking',!!lesson);
   if(lesson){
-   bar.querySelector('strong').textContent=studioBrief(lesson);
-   bar.querySelector('small').textContent=(lesson.slot?lesson.slot+'-й урок · ':'')+'Выберите новое место';
+   const room=lesson.roomId?PrintTools.roomNumber(roomName(lesson.roomId)):'—';
+   bar.querySelector('strong').textContent=[lookup('classes',lesson.classId)?.name,studioSubject(lesson),studioGroup(lesson)].filter(Boolean).join(' · ');
+   bar.querySelector('small').textContent=(lesson.slot?lesson.slot+'-й урок · ':'')+(studioAxis==='teachers'?'каб. '+room:'Выберите место');
+   bar.setAttribute('aria-label',studioBrief(lesson)+' · Выберите место');
    $('#phone-edit-picked').hidden=!$('.studio-matrix .picked');
   }
  }
@@ -34,6 +36,8 @@
  const showMessage=message;
  message=function(value){
   clearTimeout(statusTimer);
+  // A confirmation above the table used to move all touch targets twice.
+  if(route==='schedule'&&['Перенос урока.','Обмен уроками.','Изменение кабинета.','Кабинет учителя на день.'].includes(value))value='';
   showMessage(value);
   if(value&&route==='schedule')statusTimer=setTimeout(()=>showMessage(''),3600);
  };
@@ -53,13 +57,15 @@
   const {size}=view(),fit=size==='fit',detail=size==='detail',short=landscape.matches;
   const columns=studioSlots*studioDates.length;
   const teacher=studioAxis==='teachers';
-  const entity=teacher?(detail?124:short?108:Math.min(104,grid.clientWidth*.29)):detail?58:42;
+  const entity=teacher?(detail?124:short?108:Math.min(106,grid.clientWidth*.255)):detail?58:42;
   const column=Math.max(detail?(teacher?76:61):columns>10?(fit?14:36):23,(grid.clientWidth-entity-1)/columns);
-  const head=short?18:21,footer=detail&&['teachers','rooms'].includes(studioAxis)?24:0;
+  const head=short?18:fit&&grid.clientHeight<470?15:21,footer=detail&&['teachers','rooms'].includes(studioAxis)?24:0;
   const lanes=matrix.phoneLanes||[],weights=lanes.map(count=>1+(count-1)*.58);
   const available=grid.clientHeight-2*head-footer-1;
   const unit=Math.min(48,available/Math.max(1,weights.reduce((a,b)=>a+b,0)));
-  const rows=lanes.map((count,i)=>fit?Math.max(short?17:10,Math.floor(unit*weights[i]*10)/10):
+  const stacked=teacher&&(columns>10||!fit||column<28);
+  matrix.classList.toggle('phone-stack-rooms',stacked);
+  const rows=lanes.map((count,i)=>fit?Math.max(stacked?22:short?17:10,Math.floor(unit*weights[i]*10)/10):
    (detail?46:32)+(count-1)*(detail?27:19));
   const dims={entity,column,head,footer,font:fit?Math.max(9,Math.min(13,unit*.77,column*.62)):detail?15:13};
   for(const [key,num] of Object.entries(dims))matrix.style.setProperty('--phone-'+key,num+'px');
@@ -204,7 +210,7 @@
  }
  // WebView may omit contextmenu for non-selectable text. Handle a stationary
  // finger once, and swallow the compatibility click after a long press.
- let press=null,consumed=false;
+ let press=null,consumed=false,exactTap=null;
  function release(){
   if(press)clearTimeout(press.timer);
   press=null;
@@ -212,11 +218,15 @@
  document.addEventListener('pointerdown',event=>{
   release();
   consumed=false;
+  exactTap=null;
   if(event.pointerType!=='touch'||!event.isPrimary)return;
-  const cell=event.target.closest('.studio-matrix td[data-entity]');
+  // WebView's touch adjustment can snap a small cell to a neighbouring
+  // control. Use the original coordinates for a stationary tap only.
+  const hit=document.elementFromPoint(event.clientX,event.clientY);
+  const cell=hit?.closest('.studio-matrix td[data-entity]');
   if(!cell)return;
-  const node=event.target.closest('[data-lesson]')||cell;
-  press={x:event.clientX,y:event.clientY,timer:setTimeout(()=>{
+  const node=hit.closest('[data-lesson]')||cell;
+  press={x:event.clientX,y:event.clientY,hit:hit.closest('[data-room-chip]')||node,timer:setTimeout(()=>{
    release();
    if(node.isConnected&&!document.hidden&&!projectBusy&&!$('#dialog').open){
     consumed=true;
@@ -227,15 +237,28 @@
  document.addEventListener('pointermove',event=>{
   if(press&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>9)release();
  },true);
- for(const type of ['pointerup','pointercancel','visibilitychange'])document.addEventListener(type,release,true);
+ document.addEventListener('pointerup',event=>{
+  if(press&&event.pointerType==='touch'&&Math.hypot(event.clientX-press.x,event.clientY-press.y)<=9){
+   exactTap={...press,at:performance.now()};
+  }
+  release();
+ },true);
+ for(const type of ['pointercancel','visibilitychange'])document.addEventListener(type,()=>{release();exactTap=null},true);
  document.addEventListener('contextmenu',event=>{
   if(!event.isTrusted||!event.target.closest('.studio-matrix'))return;
   if(consumed){event.preventDefault();event.stopPropagation()}
   else if(press){release();consumed=true}
  },true);
  document.addEventListener('click',event=>{
+  const tap=exactTap;
+  exactTap=null;
   if(consumed&&event.isTrusted&&event.detail>0){
    consumed=false;event.preventDefault();event.stopPropagation();
+  }else if(tap&&event.isTrusted&&event.detail>0&&performance.now()-tap.at<600&&
+    tap.hit.isConnected&&!projectBusy&&!$('#dialog').open&&
+    tap.hit!==event.target.closest('[data-room-chip],[data-lesson],td[data-entity]')){
+   event.preventDefault();event.stopPropagation();
+   tap.hit.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,clientX:tap.x,clientY:tap.y}));
   }
  },true);
  function bindMatrix(matrix){
@@ -252,7 +275,13 @@
    const index=['teachers','rooms'].includes(studioAxis)&&prefs.className?parts.indexOf(name):-1;
    const primary=parts.splice(Math.max(0,index),1)[0];
    label.dataset.compact=primary;
-   if(card.querySelector('[data-room-chip]'))parts.push(card.querySelector('[data-room-chip]').textContent);
+   const chip=card.querySelector('[data-room-chip]');
+   if(chip){
+    chip.setAttribute('role','button');
+    chip.setAttribute('aria-label','Изменить кабинет '+chip.textContent+' · '+primary+' · '+lesson.slot+'-й урок');
+    card.style.setProperty('--room-em',studioTextMeasure(chip.textContent));
+    card.classList.add('phone-with-room');
+   }
    label.dataset.secondary=parts.join(' · ');
    card.style.setProperty('--compact-em',studioTextMeasure(primary));
   }
@@ -281,12 +310,19 @@
    // without changing the destination semantics of an existing selection.
    if(!studioPick&&cards.length>1&&view().size!=='detail'){
     event.preventDefault();event.stopPropagation();
-    dialog('Выберите урок',cards.map((card,i)=>`<button class="phone-lesson" data-part="${i}">${h(card.title)}</button>`).join(''));
+    dialog('Выберите урок',cards.map((card,i)=>{
+     const chip=card.querySelector('[data-room-chip]');
+     return `<div class="phone-part"><button class="phone-lesson" data-part="${i}">${h(card.title)}</button>${chip?`<button data-part-room="${i}">Каб. ${h(chip.textContent)}</button>`:''}</div>`;
+    }).join(''));
     $$('.phone-lesson').forEach(b=>b.onclick=()=>{
      $('#dialog').close();
      studioTake(cards[+b.dataset.part].dataset.lesson);
     });
-   }else if(studioPick&&event.target.closest('[data-room-chip]')){
+    $$('[data-part-room]').forEach(b=>b.onclick=()=>{
+     $('#dialog').close();
+     cards[+b.dataset.partRoom].querySelector('[data-room-chip]').click();
+    });
+   }else if(studioPick&&event.target.closest('[data-room-chip]')&&event.target.closest('[data-lesson]').dataset.lesson!==studioPick.id){
     event.preventDefault();event.stopPropagation();
     studioPlace(td,event.target.closest('[data-lesson]').dataset.lesson);
    }

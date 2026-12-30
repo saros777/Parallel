@@ -1,6 +1,7 @@
 /* Ordinary desktop document commands and reviewed, separate table imports. */
 const PM=ProjectModel;
-let projectCloudStatus="";
+let projectCloudStatus="",projectCheckLatest=true;
+const projectEditing=()=>!!(studioPick||$('#studio-room-menu')||$('#studio-popover'));
 let projectInfo=null,projectModified=false,projectBusy=false,projectMenu=null,projectSerial=0,projectInitialised=false,projectPendingSignal=false;
 const projectNative=()=>window.DESKTOP?.native?window.go?.main?.DesktopBridge||null:null;
 function projectTitle(){
@@ -18,8 +19,17 @@ renderStatus=function(){
  projectStatusBefore();
  if(!connected||loading||saving||dirty||saveError)return;
  const status=$('#save-state');
- status.textContent=projectModified?'Автокопия · '+lastSaved:projectInfo?.cloudConflict?'Есть конфликт версий':projectInfo?.cloudPending?'Локально сохранено · ждёт отправки':projectCloudStatus||(projectInfo?.cloud?'Сохранено локально и на Диске':'Файл сохранён');
- status.classList.toggle('unsaved',!!(projectInfo?.cloudPending||projectInfo?.cloudConflict));
+ const warning=projectInfo?.cloudWarning||projectCloudStatus;
+ status.textContent=projectInfo?.cloudConflict?'Конфликт · Яндекс Диск':projectInfo?.cloudPending?'Локально · ждёт отправки':projectModified?'Автокопия · '+lastSaved:warning?'Проверить Яндекс Диск':projectInfo?.cloud?'Сохранено локально и на Диске':'Файл сохранён';
+ status.classList.toggle('unsaved',!!(projectInfo?.cloudPending||projectInfo?.cloudConflict||warning));
+ if(projectNative()){
+  const open=projectInfo?.cloud||warning;
+  status.title=warning||(open?'Открыть Яндекс Диск':'Автокопия для восстановления хранится отдельно от файла расписания');
+  status.onclick=open?()=>showYandexDisk():null;
+  status.onkeydown=open?e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();status.click()}}:null;
+  if(open){status.setAttribute('role','button');status.tabIndex=0}
+  else{status.removeAttribute('role');status.removeAttribute('tabindex')}
+ }
 };
 $('.top-actions').insertAdjacentHTML('afterbegin','<button id="project-menu-button" aria-haspopup="menu" aria-expanded="false">Файл ▾</button><span id="project-name"></span>');
 $('#save-file').textContent='Сохранить';$('#file').accept='.parallel,.json';
@@ -85,6 +95,7 @@ async function projectSaveInternal(saveAs=false){
   if(native){
    if(projectInfo?.cloud&&!saveAs)$('#save-state').textContent='Сохраняю на компьютер и Яндекс Диск…';
    const info=await native.SaveProject(saveAs);if(info.cancelled)return false;
+   projectCloudStatus='';
    projectSetInfo(info);message(info.cloudWarning||(info.cloud?'Сохранено на компьютере и Яндекс Диске · '+info.name:'Расписание сохранено · '+info.path));
   }
   else{db.preferences=settings;const r=await fetch('/api/project/write',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:db})}),result=await r.json();if(!r.ok)throw Error(result.error);await download((db.meta.projectName||'Расписание')+'.parallel',ParallelWire.fromBase64(result.data),'application/x-parallel-schedule');projectModified=false;projectTitle()}
@@ -116,6 +127,7 @@ window.parallelBeforeClose=async()=>{
  return projectTask(()=>projectConfirm());
 };
 function projectAdopt(next,info){
+ projectCheckLatest=false;
  const migrated=!!next.__catalogChanged;
  clearTimeout(saveTimer);studioCancel();db=next;settings={subject:true,teacher:true,room:true,group:true,abbreviate:true,labels:{},...db.preferences};revision=info?.revision??revision;selectedClasses=null;classFilter='';teacherFilter='';coverTeacher='';coverClass='';coverLesson=null;coverBatch.clear();selectedLesson=null;route='schedule';studioPeriod='base';date=SM.anchor(db);saveError='';dirty=migrated;fingerprint=migrated?'':stateMark();projectSetInfo({...info||{name:(db.meta.projectName||'Расписание')+'.parallel',modified:false},modified:migrated||info?.modified});render();
 }
@@ -233,8 +245,8 @@ document.addEventListener('parallel:workspace-ready',async()=>{
 // A foreground event or a periodic check also covers recovery on an already open window.
 function watchProjectCloud(check){
  let running=false,afterIdle=false,lastCheck=0;
- const refresh=async()=>{
-  if(!projectInitialised||window.parallelClosing||document.hidden||$('#dialog').open||running)return;
+ const refresh=async event=>{
+  if(!projectInitialised||window.parallelClosing||document.hidden||$('#dialog').open||projectEditing()||running)return;
   if(projectBusy){
    if(!afterIdle){
     afterIdle=true;
@@ -243,7 +255,7 @@ function watchProjectCloud(check){
    return;
   }
   const now=Date.now();
-  if(now-lastCheck<1200)return;
+  if(event?.type!=='online'&&now-lastCheck<1200)return;
   lastCheck=now;running=true;
   try{await check()}finally{running=false}
  };

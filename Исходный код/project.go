@@ -22,13 +22,15 @@ import (
 const maxProjectBytes = 64 << 20
 
 type projectSession struct {
-	Cloud         *yandexDocument `json:"cloud,omitempty"`
-	CloudPending  bool            `json:"cloudPending,omitempty"`
-	CloudConflict bool            `json:"cloudConflict,omitempty"`
-	CloudBaseHash string          `json:"cloudBaseHash,omitempty"`
-	Path          string          `json:"path"`
-	SavedRevision int             `json:"savedRevision"`
-	Recent        []string        `json:"recent"`
+	Cloud            *yandexDocument `json:"cloud,omitempty"`
+	CloudPending     bool            `json:"cloudPending,omitempty"`
+	CloudConflict    bool            `json:"cloudConflict,omitempty"`
+	CloudBaseHash    string          `json:"cloudBaseHash,omitempty"`
+	CloudPendingHash string          `json:"cloudPendingHash,omitempty"`
+	CloudWarning     string          `json:"cloudWarning,omitempty"`
+	Path             string          `json:"path"`
+	SavedRevision    int             `json:"savedRevision"`
+	Recent           []string        `json:"recent"`
 }
 type ProjectInfo struct {
 	Cloud         bool     `json:"cloud,omitempty"`
@@ -258,7 +260,11 @@ func (b *DesktopBridge) restoreProject() error {
 			session.SavedRevision = -1
 			migrated = true
 		} else if !semanticStateEqual(state, snapshot.State) {
+			session.CloudBaseHash = cloudScheduleHash(state)
 			return b.commitDocument(state, session, snapshot.Revision, true, true)
+		} else if session.CloudBaseHash == "" {
+			session.CloudBaseHash = cloudScheduleHash(state)
+			migrated = true
 		}
 	}
 	if migrated {
@@ -294,6 +300,7 @@ func (b *DesktopBridge) projectInfoLocked() ProjectInfo {
 	if ref := b.projectSession.Cloud; ref != nil {
 		info.Cloud, info.CloudProject, info.Name = true, ref.Name, ref.Name+".parallel"
 		info.CloudPending, info.CloudConflict = b.projectSession.CloudPending, b.projectSession.CloudConflict
+		info.CloudWarning = b.projectSession.CloudWarning
 	}
 	return info
 }
@@ -396,10 +403,11 @@ func (b *DesktopBridge) ActivateProject(token string) (ProjectInfo, error) {
 	session := b.projectSession
 	session.Path = p.path
 	session.Cloud = p.cloud
-	session.CloudBaseHash = ""
-	if p.cloud != nil {
-		session.CloudBaseHash = cloudScheduleHash(p.state)
-	}
+	// A file opened on another PC can be attached to its cloud document
+	// only if its original contents, before editing, match the server.
+	session.CloudBaseHash = cloudScheduleHash(p.state)
+	session.CloudPendingHash = ""
+	session.CloudWarning = ""
 	session.CloudPending, session.CloudConflict = false, p.conflict
 	if p.cloud != nil {
 		if err := b.activateYandexProject(p, session); err != nil {
@@ -431,6 +439,8 @@ func (b *DesktopBridge) NewProject(raw string) (ProjectInfo, error) {
 	session.Path = ""
 	session.Cloud = nil
 	session.CloudBaseHash = ""
+	session.CloudPendingHash = ""
+	session.CloudWarning = ""
 	session.CloudPending, session.CloudConflict = false, false
 	session.SavedRevision = -1
 	b.store.mu.Lock()
@@ -444,14 +454,37 @@ func (b *DesktopBridge) NewProject(raw string) (ProjectInfo, error) {
 	return b.projectInfoLocked(), nil
 }
 func (b *DesktopBridge) SaveProject(saveAs bool) (ProjectInfo, error) {
+	return b.saveProject(saveAs, "", "")
+}
+
+// The user has seen and explicitly accepted the displayed remote revision.
+// disk.save still checks that this exact revision is the only current one.
+func (b *DesktopBridge) SaveYandexRevision(name, expected string) (ProjectInfo, error) {
+	if id, _ := yandexVersionParents(expected); name == "" || id == "" {
+		return ProjectInfo{}, errYandexNewVersion
+	}
+	return b.saveProject(false, name, expected)
+}
+
+func (b *DesktopBridge) saveProject(saveAs bool, name, expected string) (ProjectInfo, error) {
 	if err := b.awaitInitialised(); err != nil {
 		return ProjectInfo{}, err
 	}
 	b.projectMu.Lock()
 	defer b.projectMu.Unlock()
 	session := b.projectSession
+	if expected != "" {
+		if session.Cloud == nil || session.Cloud.Name != name || !session.CloudConflict || !session.CloudPending {
+			return ProjectInfo{}, errStaleProject
+		}
+		ref := *session.Cloud
+		ref.Version = expected
+		session.Cloud, session.CloudConflict, session.CloudBaseHash, session.CloudWarning = &ref, false, "", ""
+	}
 	if saveAs {
 		session.Cloud, session.CloudPending, session.CloudConflict, session.CloudBaseHash = nil, false, false, ""
+		session.CloudPendingHash = ""
+		session.CloudWarning = ""
 	}
 	path := session.Path
 	if saveAs || session.Cloud == nil && !strings.EqualFold(filepath.Ext(path), ".parallel") {
@@ -531,7 +564,15 @@ func (b *DesktopBridge) SaveProject(saveAs bool) (ProjectInfo, error) {
 		rememberProject(&session, path)
 	}
 	if session.Cloud != nil {
-		session.CloudPending = session.CloudPending || session.Cloud.Version == "" || session.SavedRevision != snapshot.Revision
+		hash := cloudScheduleHash(snapshot.State)
+		changed := session.SavedRevision != snapshot.Revision &&
+			(session.CloudBaseHash == "" || session.CloudBaseHash != hash)
+		session.CloudPending = session.CloudPending || session.Cloud.Version == "" || changed
+		if session.CloudPending {
+			session.CloudPendingHash = hash
+		}
+	} else {
+		session.CloudBaseHash = cloudScheduleHash(snapshot.State)
 	}
 	if err := b.commitProjectSave(session, snapshot.Revision); err != nil {
 		return ProjectInfo{}, err

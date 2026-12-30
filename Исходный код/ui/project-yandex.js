@@ -18,21 +18,25 @@ async function showYandexDisk(){
   const identity=connection.login?'Аккаунт · '+connection.login:'Яндекс ID подключён';
   dialog('Яндекс Диск',`<div id="yandex-disk">${connected?`
    <div class="yandex-account"><strong>${h(identity)}</strong><button id="yandex-sign-out">Выйти</button></div>
+   ${projectInfo?.cloud?`<p>Открыто на Диске · <strong>${h(projectInfo.cloudProject)}</strong>. «Сохранить» обновляет это расписание.</p>`:''}
+   ${projectInfo?.cloudPending||projectCloudStatus?`<p class="yandex-warning" role="alert">${h(projectInfo?.cloudWarning||projectCloudStatus||'Есть неотправленные изменения.')}</p>`:''}
+   ${projectInfo?.cloudPending&&!projectInfo.cloudConflict?'<button id="yandex-retry">Повторить отправку</button>':''}
    <section class="yandex-section">
     <h3>Открыть расписание</h3>
     <label class="field">Расписание<select id="yandex-project" disabled aria-label="Облачное расписание"></select></label>
     <div class="yandex-actions"><button id="yandex-open" class="primary" disabled>Открыть с Диска</button><button id="yandex-refresh">Обновить список</button></div>
+    <button id="yandex-update" hidden>Записать мои правки в это расписание…</button>
     <p id="yandex-versions-note" class="hint" hidden></p>
     <details id="yandex-history"><summary>История версий</summary>
      <label class="field">Версия<select id="yandex-version" disabled></select></label>
      <div class="yandex-actions"><button id="yandex-open-history" disabled>Открыть выбранную версию</button><button id="yandex-restore" disabled>Сделать актуальной</button></div>
     </details>
    </section>
-   <section class="yandex-section">
-    <h3>Новое облачное расписание</h3>
+   <details class="yandex-section">
+    <summary>Создать отдельное расписание</summary>
     <label class="field">Название<input id="yandex-name" maxlength="80" value="${h(defaultName)}"></label>
     <div class="yandex-actions"><button id="yandex-copy">Сохранить текущее расписание на Диск</button></div>
-   </section>`:`
+   </details>`:`
    <p>Войдите в Яндекс ID, чтобы сохранять и открывать расписания на других компьютерах.</p>
    <label class="field">Client ID приложения из Яндекс OAuth<input id="yandex-client" type="text" maxlength="128" value="${h(connection.clientId||'')}" autocomplete="off" spellcheck="false"></label>
    <details class="yandex-oauth-details"><summary>Настройки регистрации приложения</summary>
@@ -66,6 +70,8 @@ async function showYandexDisk(){
    version.onchange=()=>updateVersionNote();
    $('#yandex-refresh').onclick=()=>loadProjects(project.value);
    $('#yandex-open').onclick=()=>openCloudProject(project.value,'');
+   $('#yandex-retry')?.addEventListener('click',()=>{$('#dialog').close();projectSave()});
+   $('#yandex-update').onclick=()=>confirmUpdate(project.value);
    $('#yandex-open-history').onclick=()=>openCloudProject(project.value,version.value);
    $('#yandex-restore').onclick=()=>confirmRestore(project.value,version.value);
    $('#yandex-copy').onclick=saveCopy;
@@ -112,7 +118,7 @@ async function showYandexDisk(){
  }
  async function loadProjects(preferred){
   const request=++listRequest,root=$('#yandex-disk'),select=$('#yandex-project');
-  versionRequest++;select.disabled=true;$('#yandex-version').disabled=true;$('#yandex-open').disabled=true;
+  versionRequest++;select.disabled=true;$('#yandex-version').disabled=true;$('#yandex-open').disabled=true;$('#yandex-update').hidden=true;
   $('#yandex-status').textContent='Читаю список с Яндекс Диска…';
   try{
    const result=await native.YandexProjects();
@@ -126,7 +132,7 @@ async function showYandexDisk(){
  }
  async function loadVersions(name){
   const request=++versionRequest,root=$('#yandex-disk'),select=$('#yandex-version');
-  versions=[];select.innerHTML='';select.disabled=true;$('#yandex-open').disabled=true;updateVersionNote();
+  versions=[];select.innerHTML='';select.disabled=true;$('#yandex-open').disabled=true;$('#yandex-update').hidden=true;updateVersionNote();
   if(!name){$('#yandex-status').textContent='';return}
   $('#yandex-status').textContent='Читаю версии…';
   try{
@@ -142,9 +148,29 @@ async function showYandexDisk(){
    select.disabled=!versions.length;
    const heads=versions.filter(v=>v.tip);
    $('#yandex-open').disabled=heads.length!==1;
+   $('#yandex-update').hidden=!(heads.length===1&&name===projectInfo?.cloudProject&&projectInfo.cloudPending&&projectInfo.cloudConflict);
    if(heads.length>1)$('#yandex-history').open=true;
    $('#yandex-status').textContent='';updateVersionNote();
   }catch(error){if(request===versionRequest&&root.isConnected)fail(error)}
+ }
+ function confirmUpdate(name){
+  const heads=versions.filter(v=>v.tip);
+  if(heads.length!==1||name!==projectInfo?.cloudProject)return;
+  const head=heads[0],stamp=new Date(head.created).toLocaleString('ru-RU');
+  dialog('Обновить «'+name+'» на Диске?',`<p>Ваш вариант станет актуальным на всех устройствах. Версия от ${h(stamp)} останется в истории. Если кто-то успеет внести новые изменения, отправка остановится.</p>`,[
+   {text:'Назад',action:renderCloudDialog},
+   {text:'Записать мои правки',class:'primary',action:async()=>{
+    $('#dialog').close();
+    await projectTask(async()=>{
+     try{
+      await projectFlush();
+      const info=await native.SaveYandexRevision(name,head.file);
+      projectCloudStatus='';projectSetInfo(info);
+      message(info.cloudWarning||'Расписание обновлено на Яндекс Диске · '+info.name);
+     }catch(error){message(error.message||String(error))}
+    });
+   }}
+  ]);
  }
  function updateVersionNote(){
   const note=$('#yandex-versions-note'),selected=versions.find(v=>v.file===$('#yandex-version').value);
@@ -204,9 +230,9 @@ async function resumeYandexProject(loginDialog=null){
   if(loginDialog)$('#yandex-status').textContent='Проверяю последнюю версию на Яндекс Диске…';
   let infoAtStart=projectInfo;
   const serial=projectSerial;
-  const unchanged=()=>projectInfo===infoAtStart&&projectSerial===serial&&!dirty&&!saving&&!projectBusy&&!window.parallelClosing&&sameDialog();
+  const unchanged=()=>projectInfo===infoAtStart&&projectSerial===serial&&!dirty&&!saving&&!projectBusy&&!projectEditing()&&!window.parallelClosing&&sameDialog();
   if(infoAtStart?.cloudPending){
-   if(infoAtStart.modified||infoAtStart.cloudConflict||!native.RetryYandexSave)return false;
+   if(infoAtStart.cloudConflict||!native.RetryYandexSave)return false;
    const sent=await native.RetryYandexSave();
    if(!unchanged())return false;
    projectSetInfo(sent);
@@ -217,8 +243,10 @@ async function resumeYandexProject(loginDialog=null){
    if(sent.cloudPending)return false;
    infoAtStart=projectInfo;
   }
-  const selected=await native.ResumeYandexProject();
+  const selected=(projectCheckLatest||loginDialog)&&native.ResumeLatestYandexProject?
+   await native.ResumeLatestYandexProject():await native.ResumeYandexProject();
   if(!unchanged())return false;
+  projectCheckLatest=false;
   projectCloudStatus='';
   renderStatus();
   if(!selected.token)return false;

@@ -292,14 +292,16 @@ public final class MainActivity extends Activity {
                 case "drive-versions":
                     result(r.id, object("ok", true, "items", drive.versions(r.payload)));
                     return;
-                case "drive-latest":
-                    result(r.id, object("ok", true, "ref", drive.newest(new JSONObject(r.payload).optJSONObject("ref"))));
+                case "drive-latest": {
+                    JSONObject args = new JSONObject(r.payload);
+                    result(r.id, object("ok", true, "ref", drive.newest(args.optJSONObject("ref"), args.optBoolean("atLaunch"))));
                     return;
+                }
                 case "drive-open": {
                     JSONObject choice = new JSONObject(r.payload);
                     String version = choice.optString("version");
                     JSONObject ref = drive.reference(choice.getString("name"), version);
-                    if (version.isEmpty()) ref = drive.newest(ref);
+                    if (version.isEmpty()) ref = drive.newest(ref, false);
                     if (ref == null) throw new YandexDrive.Failure("У расписания нет сохранённых версий.");
                     byte[] raw = drive.download(ref);
                     deliver(r.id, ref.getString("name") + ".parallel", readProject(new ByteArrayInputStream(raw)), ref);

@@ -26,7 +26,7 @@ const yandexDiskURL = "https://cloud-api.yandex.net/v1/disk/resources"
 var (
 	yandexVersionName      = regexp.MustCompile(`^v1\.([A-Za-z0-9_-]{22})\.(root|[A-Za-z0-9_-]{22})\.parallel$`)
 	yandexMergeName        = regexp.MustCompile(`^v2\.([A-Za-z0-9_-]{22})((?:\.[A-Za-z0-9_-]{22}){2,9})\.parallel$`)
-	errYandexNewVersion    = errors.New("На Яндекс Диске появилась другая версия. Сохраните свою работу отдельным файлом и сравните версии через «Файл → Яндекс Диск»")
+	errYandexNewVersion    = errors.New("На Диске есть другая версия. В меню «Файл → Яндекс Диск» можно открыть её или записать свои правки с сохранением истории")
 	errYandexProjectExists = errors.New("Расписание с таким названием уже есть на Яндекс Диске. Выберите другое название")
 )
 

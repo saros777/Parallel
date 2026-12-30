@@ -160,13 +160,14 @@ func (b *DesktopBridge) RetryYandexSave() (ProjectInfo, error) {
 	b.projectMu.Lock()
 	defer b.projectMu.Unlock()
 	info, session := b.projectInfoLocked(), b.projectSession
-	if session.Cloud == nil || !info.CloudPending || info.CloudConflict || info.Modified {
+	if session.Cloud == nil || !info.CloudPending || info.CloudConflict {
 		return info, nil
 	}
 	b.store.mu.Lock()
 	snapshot := b.store.data
 	b.store.mu.Unlock()
-	if snapshot.Revision != session.SavedRevision {
+	if snapshot.Revision != session.SavedRevision && (session.CloudPendingHash == "" ||
+		cloudScheduleHash(snapshot.State) != session.CloudPendingHash) {
 		return b.projectInfoLocked(), nil
 	}
 	raw, err := encodeProject(snapshot.State)
@@ -184,7 +185,12 @@ func cloudScheduleHash(raw json.RawMessage) string {
 	if err := dec.Decode(&content); err != nil || content == nil {
 		return ""
 	}
+	preferences, _ := content["preferences"].(map[string]any)
 	delete(content, "preferences")
+	// Room allocation rules affect the timetable even when no lesson was moved.
+	if policy := preferences["roomPolicy"]; policy != nil {
+		content["preferences"] = map[string]any{"roomPolicy": policy}
+	}
 	for key, value := range content {
 		list, isList := value.([]any)
 		record, isRecord := value.(map[string]any)
@@ -210,6 +216,14 @@ func (b *DesktopBridge) isDefaultCloudWorkspace(state json.RawMessage) bool {
 
 // Look for a newer cloud version without blocking local editing during a network request.
 func (b *DesktopBridge) ResumeYandexProject() (ProjectSelection, error) {
+	return b.resumeYandexProject(false)
+}
+
+func (b *DesktopBridge) ResumeLatestYandexProject() (ProjectSelection, error) {
+	return b.resumeYandexProject(true)
+}
+
+func (b *DesktopBridge) resumeYandexProject(atLaunch bool) (ProjectSelection, error) {
 	if err := b.awaitInitialised(); err != nil {
 		return ProjectSelection{}, err
 	}
@@ -229,7 +243,11 @@ func (b *DesktopBridge) ResumeYandexProject() (ProjectSelection, error) {
 		return ProjectSelection{}, nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	timeout := 15 * time.Second
+	if atLaunch || session.Cloud == nil {
+		timeout = 45 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	disk, err := b.yandexDisk(ctx)
 	if errors.Is(err, errYandexSignIn) {
@@ -242,14 +260,18 @@ func (b *DesktopBridge) ResumeYandexProject() (ProjectSelection, error) {
 	if current != nil && !current.belongsTo(disk.account) {
 		return ProjectSelection{}, nil
 	}
-	name, head, err := latestYandexProject(ctx, disk, current)
-	if err != nil || head.File == "" || current != nil && current.Version == head.File {
+	scope := current
+	if atLaunch && !session.CloudConflict {
+		scope = nil
+	}
+	name, head, err := latestYandexProject(ctx, disk, scope)
+	if err != nil || head.File == "" || current != nil && current.Name == name && current.Version == head.File {
 		return ProjectSelection{}, err
 	}
 	if current != nil && info.Modified {
 		hash := cloudScheduleHash(snapshot.State)
 		expected := session.CloudBaseHash
-		if expected == "" {
+		if expected == "" || hash != expected && bytes.Contains(snapshot.State, []byte(`"roomPolicy"`)) {
 			base, err := readYandexSelection(ctx, disk, current.Name, current.Version, info.Revision)
 			if err != nil {
 				return ProjectSelection{}, err
@@ -264,7 +286,7 @@ func (b *DesktopBridge) ResumeYandexProject() (ProjectSelection, error) {
 	if err != nil {
 		return ProjectSelection{}, err
 	}
-	if current != nil {
+	if current != nil && current.Name == name {
 		pending.path = session.Path
 	}
 	pending.resumeFrom = &session
@@ -360,6 +382,8 @@ func (b *DesktopBridge) SaveYandexCopy(name string) (ProjectInfo, error) {
 	}
 	session.Cloud, session.Path, session.CloudPending, session.CloudConflict = ref, path, false, conflict
 	session.CloudBaseHash = cloudScheduleHash(snapshot.State)
+	session.CloudPendingHash = ""
+	session.CloudWarning = ""
 	if err := b.commitProjectSave(session, snapshot.Revision); err != nil {
 		return ProjectInfo{}, fmt.Errorf("версия загружена на Яндекс Диск, но состояние восстановления не записано: %w", err)
 	}
@@ -432,15 +456,15 @@ func (b *DesktopBridge) activateYandexProject(p *pendingProject, session project
 func (b *DesktopBridge) syncYandexSave(session projectSession, raw []byte, revision int) (ProjectInfo, error) {
 	pending := func(err error) (ProjectInfo, error) {
 		conflict := errors.Is(err, errYandexNewVersion) || errors.Is(err, errYandexProjectExists)
-		if conflict && !session.CloudConflict {
-			session.CloudConflict = true
+		warning := "На компьютере сохранено. На Яндекс Диск не отправлено. " + err.Error()
+		if warning != session.CloudWarning || conflict && !session.CloudConflict {
+			session.CloudConflict = session.CloudConflict || conflict
+			session.CloudWarning = warning
 			if saveErr := b.commitProjectSave(session, revision); saveErr != nil {
 				return ProjectInfo{}, saveErr
 			}
 		}
-		info := b.projectInfoLocked()
-		info.CloudWarning = "На компьютере сохранено. На Яндекс Диск не отправлено. " + err.Error()
-		return info, nil
+		return b.projectInfoLocked(), nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -453,7 +477,33 @@ func (b *DesktopBridge) syncYandexSave(session projectSession, raw []byte, revis
 		return pending(errors.New("Подключите аккаунт, которому принадлежит расписание"))
 	}
 	version, conflict, err := disk.save(ctx, ref.Name, ref.Version, raw)
-	if errors.Is(err, errYandexNewVersion) || errors.Is(err, errYandexProjectExists) {
+	if errors.Is(err, errYandexProjectExists) && ref.Version == "" {
+		// No cloud reference (e.g. an ordinary .parallel opened on another PC).
+		// A matching name alone never authorizes replacing another document.
+		_, head, lookupErr := latestYandexProject(ctx, disk, &ref)
+		if lookupErr != nil {
+			return pending(lookupErr)
+		}
+		if head.File != "" {
+			remote, readErr := readYandexSelection(ctx, disk, ref.Name, head.File, revision)
+			if readErr != nil {
+				return pending(readErr)
+			}
+			base := cloudScheduleHash(remote.state)
+			state, decodeErr := decodeProject(raw)
+			if decodeErr != nil {
+				return pending(decodeErr)
+			}
+			switch {
+			case base != "" && base == cloudScheduleHash(state):
+				version, err = head.File, nil
+			case base != "" && base == session.CloudBaseHash:
+				ref.Version = head.File
+				version, conflict, err = disk.save(ctx, ref.Name, ref.Version, raw)
+			}
+		}
+	}
+	if errors.Is(err, errYandexNewVersion) {
 		// An upload may have reached the Disk before a network error prevented confirmation.
 		if file := disk.confirmPreviousSave(ctx, ref, raw); file != "" {
 			version, err = file, nil
@@ -470,6 +520,8 @@ func (b *DesktopBridge) syncYandexSave(session projectSession, raw []byte, revis
 	}
 	ref.Version = version
 	session.Cloud, session.CloudPending, session.CloudConflict = &ref, false, conflict
+	session.CloudPendingHash = ""
+	session.CloudWarning = ""
 	if state, decodeErr := decodeProject(raw); decodeErr == nil {
 		session.CloudBaseHash = cloudScheduleHash(state)
 	}

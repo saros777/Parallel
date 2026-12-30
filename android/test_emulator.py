@@ -273,6 +273,39 @@ def manual_and_reopen(folder):
     print("PASS — touch edit, apply, explicit SAF reopen, zero repeat proposals, identical saved state")
 
 
+def check_teacher_room(folder):
+    tap(wait_for("Строки расписания", "Классы"))
+    tap(wait_for("Учителя"))
+    wait_for("Учитель")
+    nodes = screen()
+    # Use the actual period and teacher coordinates. Accessibility services
+    # can flatten the two controls inside the lesson into one description.
+    def bounds(node):
+        if node is None:
+            raise RuntimeError("Teacher grid header not found")
+        return list(map(int, re.findall(r"-?\d+", node.get("bounds"))))
+
+    left, _, right, _ = bounds(find(nodes, "2"))
+    _, _, _, first_y = bounds(find(nodes, "Учитель"))
+    row_labels = [bounds(n) for n in nodes if any(s.startswith("Учитель 1") for s in labels(n))]
+    rows = [box for box in row_labels if box[0] < left and box[1] >= first_y - 2]
+    if not rows:
+        # The first teacher is the first row under numbered headers.
+        _, _, _, first_y = bounds(find(nodes, "2"))
+        y = first_y + (right - left) // 2
+    else:
+        y = (rows[0][1] + rows[0][3]) // 2
+    shell("input", "tap", left + (right - left) * 3 // 4, y)
+    tap(wait_for("Без кабинета"))
+    wait_for("Есть правки")
+    update_original(folder, check_change=True)
+    state = verify(folder / SOURCE)
+    changed = state["overrides"]["l3@2026-12-21"]
+    if changed.get("roomMode") != "manual" or changed.get("roomId") is not None:
+        raise RuntimeError(f"Room edit missed the tapped lesson: {changed}")
+    print("PASS — one tap on teacher room, no unintended move, saved in the same file")
+
+
 def phone_controls():
     # Also runs after the signed upgrade, so this exercises the installed WebView.
     tap(wait_for("Печать"))
@@ -324,6 +357,7 @@ def run(folder):
     save(folder, "restored")
     print("PASS — SAF open, replacement, move, export, recovery and repeat calculation")
     phone_controls()
+    check_teacher_room(folder)
 
 
 if __name__ == "__main__":

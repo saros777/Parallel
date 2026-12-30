@@ -489,7 +489,7 @@ func TestYandexReturningToOlderVersionAndKeepingLocalFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := a.projectSession.Cloud.Version
-	if err := a.replaceProjectState(bytes.Replace(a.store.data.State, []byte("Расписание"), []byte("Изменённый пример"), 1)); err != nil {
+	if err := a.replaceProjectState(bytes.Replace(a.store.data.State, []byte("Тест"), []byte("Изменённый пример"), 1)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.SaveProject(false); err != nil {
@@ -675,5 +675,138 @@ func TestYandexConnectivityMessages(t *testing.T) {
 	results := bridge.CheckYandexNetwork()
 	if len(results) != 3 || results[0].Issue != "" || !strings.Contains(results[1].Issue, "login.yandex.ru") || results[2].Issue != "" {
 		t.Fatalf("Unexpected probe: %+v", results)
+	}
+}
+
+func TestCloudLaunchAndActiveScope(t *testing.T) {
+	service := &fakeYandexDisk{dirs: map[string]bool{}, files: map[string][]byte{}}
+	writer, other := projectBridge(t), projectBridge(t)
+	connect := func(b *DesktopBridge) {
+		b.yandex = yandexConnection{loaded: true, account: cloudTestAccount(), client: &http.Client{Transport: yandexTransport(service.transport)}}
+	}
+	connect(writer)
+	connect(other)
+	oldInfo, err := writer.SaveYandexCopy("А")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(oldInfo.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.replaceProjectState(bytes.Replace(projectFixture(), []byte("Тест"), []byte("Новая школа"), 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = other.SaveYandexCopy("Б"); err != nil {
+		t.Fatal(err)
+	}
+	if plan, err := writer.ResumeYandexProject(); err != nil || plan.Token != "" {
+		t.Fatal("foreground changed the active document", err)
+	}
+	again, err := newDesktopBridge(writer.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect(again)
+	plan, err := again.ResumeLatestYandexProject()
+	if err != nil || plan.Token == "" {
+		t.Fatal("startup failed", err)
+	}
+	info, err := again.ActivateProject(plan.Token)
+	if err != nil || info.CloudProject != "Б" || info.Path == oldInfo.Path || !semanticStateEqual(again.store.data.State, other.store.data.State) {
+		t.Fatal(info, err)
+	}
+	if got, err := os.ReadFile(oldInfo.Path); err != nil || !bytes.Equal(before, got) {
+		t.Fatal("switch replaced the previous local file")
+	}
+	if plan, err = again.ResumeLatestYandexProject(); err != nil || plan.Token != "" {
+		t.Fatal("same version reloaded", err)
+	}
+	if err = writer.replaceProjectState(bytes.Replace(projectFixture(), []byte(`"preferences":{}`), []byte(`"preferences":{"roomPolicy":{"enabled":true}}`), 1)); err != nil {
+		t.Fatal(err)
+	}
+	if plan, err = writer.ResumeLatestYandexProject(); err != nil || plan.Token != "" {
+		t.Fatal("local room rules were overwritten", err)
+	}
+	if info, err = writer.SaveProject(false); err != nil || info.CloudPending || len(service.files) != 3 {
+		t.Fatal("room rules not sent", info, err)
+	}
+	if err = writer.replaceProjectState(bytes.Replace(writer.store.data.State, []byte(`"roomPolicy"`), []byte(`"studioViewState":{"axis":"teachers"},"roomPolicy"`), 1)); err != nil {
+		t.Fatal(err)
+	}
+	if info, err = writer.SaveProject(false); err != nil || info.CloudPending || len(service.files) != 3 {
+		t.Fatal("navigation created a version", info, err)
+	}
+}
+
+func TestCloudMatchingLocalAndConfirmedRevision(t *testing.T) {
+	service := &fakeYandexDisk{dirs: map[string]bool{}, files: map[string][]byte{}}
+	one, two := projectBridge(t), projectBridge(t)
+	connect := func(b *DesktopBridge) {
+		b.yandex = yandexConnection{loaded: true, account: cloudTestAccount(), client: &http.Client{Transport: yandexTransport(service.transport)}}
+	}
+	connect(one)
+	connect(two)
+	const name = "Учебный план"
+	if _, err := one.SaveYandexCopy(name); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), name+".parallel")
+	archive, err := encodeProject(projectFixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	open := func() {
+		plan, err := two.stageProject(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = two.ActivateProject(plan.Token); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open()
+	alter := func(b *DesktopBridge, s string) {
+		if err := b.replaceProjectState(bytes.Replace(projectFixture(), []byte("Тест"), []byte(s), 1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alter(two, "Изменено на втором ПК")
+	if info, err := two.SaveProject(false); err != nil || info.CloudPending || info.CloudProject != name || len(service.files) != 2 || len(service.dirs) != 1 {
+		t.Fatal("existing base should attach", info, err)
+	}
+	open()
+	if info, err := two.SaveProject(false); err != nil || info.CloudPending || len(service.files) != 2 {
+		t.Fatal("identical local document created a copy", info, err)
+	}
+	alter(one, "Первая редакция")
+	info, err := one.SaveProject(false)
+	if err != nil || !info.CloudPending || !info.CloudConflict {
+		t.Fatal("stale save overwritten", info, err)
+	}
+	one, err = newDesktopBridge(one.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect(one)
+	if one.ProjectInfo().CloudWarning == "" {
+		t.Fatal("lost explanation on restart")
+	}
+	observed := two.projectSession.Cloud.Version
+	alter(two, "Другая редакция")
+	if _, err := two.SaveProject(false); err != nil {
+		t.Fatal(err)
+	}
+	if info, err = one.SaveYandexRevision(name, observed); err != nil || !info.CloudConflict || !info.CloudPending || len(service.files) != 3 {
+		t.Fatal("overwrote a newer concurrent save", info, err)
+	}
+	if info, err = one.SaveYandexRevision(name, two.projectSession.Cloud.Version); err != nil || info.CloudPending || info.CloudConflict || info.CloudWarning != "" || len(service.files) != 4 || len(service.dirs) != 1 {
+		t.Fatal("confirmed revision not saved", info, err)
+	}
+	if _, err = one.SaveYandexRevision(name, observed); err == nil {
+		t.Fatal("accepted stale confirmation")
 	}
 }

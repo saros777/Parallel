@@ -29,7 +29,7 @@ final class YandexDrive {
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9_-]{10,128}");
     private static final Pattern VERSION = Pattern.compile("v1\\.([A-Za-z0-9_-]{22})\\.(root|[A-Za-z0-9_-]{22})\\.parallel");
     private static final Pattern MERGE = Pattern.compile("v2\\.([A-Za-z0-9_-]{22})((?:\\.[A-Za-z0-9_-]{22}){2,9})\\.parallel");
-    private static final String CONFLICT = "На Яндекс Диске появилась другая версия. Сохраните свою работу отдельным файлом и сравните облачные версии.";
+    private static final String CONFLICT = "На Диске есть другая версия. В разделе «Файлы → Яндекс Диск» можно открыть её или записать свои правки с сохранением истории.";
     private static final int MAX_FILE = 64 * 1024 * 1024;
     private final AtomicFile credentials;
     private JSONObject account;
@@ -356,11 +356,11 @@ final class YandexDrive {
             throw new Failure("Это расписание привязано к другому Яндекс ID или OAuth-приложению.");
     }
 
-    JSONObject newest(JSONObject ref) throws Exception {
+    JSONObject newest(JSONObject ref, boolean atLaunch) throws Exception {
         JSONObject current = connectedAccount();
         List<String> projects;
-        if (ref != null) {
-            checkOwner(ref, current);
+        if (ref != null) checkOwner(ref, current);
+        if (ref != null && !atLaunch) {
             projects = Collections.singletonList(projectName(ref.getString("name")));
         } else {
             projects = projectNames(current);

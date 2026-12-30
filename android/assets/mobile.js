@@ -202,8 +202,9 @@
   originalStatus();
   const status=$('#save-state');
   if(!loading&&connected&&!saveError){
-   status.textContent=cloudRef?.conflict?'Конфликт версий':projectModified?(cloudRef?'Правки на телефоне':'Есть правки'):cloudRef?.pendingHash?'Ждёт отправки':projectCloudStatus||(cloudRef?'Яндекс Диск':localRef?.uri?'Файл сохранён':'На телефоне');
+   status.textContent=cloudRef?.conflict?'Конфликт версий':projectModified?(cloudRef?'Правки на телефоне':'Есть правки'):cloudRef?.pendingHash?'Ждёт отправки':projectCloudStatus?'Проверить Диск':cloudRef?'Яндекс Диск':localRef?.uri?'Файл сохранён':'На телефоне';
    status.classList.toggle('unsaved',!!(projectModified||cloudRef?.conflict||cloudRef?.pendingHash||projectCloudStatus));
+   status.onclick=cloudRef||projectCloudStatus?()=>window.parallelOpenDrive():null;
   }
   // WebView otherwise announces the Windows tooltip instead of the current state.
   status.removeAttribute('title');
@@ -223,7 +224,7 @@
    ${cloudRef?'':'<button id="phone-save-existing">Обновить существующий файл…</button>'}<button id="phone-drive">Яндекс Диск</button><button id="phone-new">Новое расписание</button></div>
    <p>Правки автоматически остаются на телефоне. Перед удалением приложения сохраните файл в отдельную папку.</p>
    <p>«Сохранить» обновляет открытый файл .parallel или открытое расписание на Яндекс Диске. Для расписания из старой версии можно указать файл через «Обновить существующий файл».</p>
-   <small>Параллель · Android · 5.4.55</small></section>`;
+   <small>Параллель · Android · 5.4.56</small></section>`;
   $('#phone-open').onclick=()=>projectOpen();
   $('#phone-save').onclick=()=>projectSave(true);
   $('#phone-save-existing')?.addEventListener('click',chooseExisting);

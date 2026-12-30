@@ -330,7 +330,24 @@ function studioPark(area,category=null){
 }
 let studioPointer={x:0,y:0};
 function studioPositionGhost(){if(studioGhost)studioGhost.style.transform=`translate3d(${studioPointer.x}px,${studioPointer.y}px,0) translate(-50%,-50%)`}
-function studioCancel(){studioClosePopup();studioCloseRoomMenu();studioPick=null;studioGhost?.remove();studioGhost=null;$$('.picked,.target-ok,.target-bad,.target-block,.target-pending').forEach(e=>e.classList.remove('picked','target-ok','target-bad','target-block','target-pending'));studioUpdateReserveTrash();$('#studio-hint')?.replaceChildren(document.createTextNode('Клик — взять · следующий клик — разместить · Esc — отменить · правая кнопка — изменить'))}
+// A period is identified by its physical column (including the day).
+// Move only the two guides that changed. The lesson buttons remain untouched.
+let studioGuideRow=null,studioGuideColumn=null,studioGuideCells=[];
+function studioGuide(td){
+ const tr=td?.parentElement||null,table=td?.closest('.studio-matrix');
+ const index=td?.cellIndex,head=table?.tHead.rows[1].cells[index-1]||null;
+ if(studioGuideRow!==tr){
+  studioGuideRow?.classList.remove('studio-guide-row');
+  tr?.classList.add('studio-guide-row');
+  studioGuideRow=tr;
+ }
+ if(studioGuideColumn===head)return;
+ for(const cell of studioGuideCells)cell.classList.remove('studio-guide-col');
+ studioGuideColumn=head;
+ studioGuideCells=head?[head,...Array.from(table.tBodies[0].rows,row=>row.cells[index])]:[];
+ for(const cell of studioGuideCells)cell.classList.add('studio-guide-col');
+}
+function studioCancel(){studioGuide(null);studioClosePopup();studioCloseRoomMenu();studioPick=null;studioGhost?.remove();studioGhost=null;$$('.picked,.target-ok,.target-bad,.target-block,.target-pending').forEach(e=>e.classList.remove('picked','target-ok','target-bad','target-block','target-pending'));studioUpdateReserveTrash();$('#studio-hint')?.replaceChildren(document.createTextNode('Клик — взять · следующий клик — разместить · Esc — отменить · правая кнопка — изменить'))}
 function studioTake(id){
  const l=studioRows.find(l=>l.id===id);if(!l)return;
  if(l.locked||l.cancelled){message('Сначала снимите закрепление или восстановите урок.');return}
@@ -341,6 +358,7 @@ function studioTake(id){
  studioGhost.style.setProperty('--ghost-width',Math.max(32,rect?.width||44)+'px');studioGhost.style.setProperty('--ghost-height',Math.max(14,rect?.height||22)+'px');studioGhost.style.setProperty('--ghost-font',source?getComputedStyle(source).fontSize:'12px');
  studioPositionGhost();
  $$('[data-lesson]').filter(e=>e.dataset.lesson===id).forEach(e=>e.classList.add('picked'));
+ studioGuide(source?.closest('td[data-entity]'));
  const key=studioAxis==='teachers'?'teacherId':studioAxis==='rooms'?'roomId':'classId';
  $$('[data-row-head]').forEach(e=>{e.classList.remove('target-ok','target-bad','target-block');if(e.dataset.rowHead===l[key])e.classList.add('target-ok')});
  // Availability uses the already rendered rows and is cheap enough to paint
@@ -373,6 +391,7 @@ function studioAvailability(td){
 }
 function studioHover(td){
  if(!studioPick)return;
+ studioGuide(td);
  const old=studioRows.find(l=>l.id===studioPick.id),allowed=old&&SM.targetAllowed(old,studioAxis,td.dataset.entity);
  const r=studioAvailability(td),state=r.notes.length?'target-bad':'target-ok';
  const head=$(`[data-col-head="${td.dataset.date}|${td.dataset.slot}"]`),row=td.parentElement.firstElementChild;
@@ -503,7 +522,13 @@ function studioBindHover(){
   if(tr.parentElement===body)mark(tr.cells[0],heads[cell.cellIndex-1]||null);
   else mark(null,cell.matches('[data-col-head]')?cell:null);
  };
- table.onpointerleave=()=>mark(null,null);
+ const origin=()=>{if(studioPick)studioGuide(table.querySelector('.picked')?.closest('td[data-entity]'))};
+ table.onpointerleave=()=>{mark(null,null);origin()};
+ table.addEventListener('focusin',e=>{
+  const cell=e.target.closest('td[data-entity]');
+  if(cell&&studioPick)studioHover(cell);
+ });
+ origin();
 }
 bindCards=function(){
  if(route!=='schedule'){ // Existing replacement desk uses selection, not pickup.
@@ -526,7 +551,8 @@ bindCards=function(){
    if(['teachers','rooms'].includes(studioAxis))studioRoomMenu(b,b.dataset.lesson,true);
    else studioOpenAt(e,()=>showLesson(b.dataset.lesson));
   };
-  b.querySelector('[data-room-chip]')?.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();studioCancel();studioPointer=studioPoint(e);studioRoomMenu(e.currentTarget,b.dataset.lesson)});
+  const chip=b.querySelector('[data-room-chip]');
+  if(chip)chip.onclick=e=>{e.preventDefault();e.stopPropagation();studioCancel();studioPointer=studioPoint(e);studioRoomMenu(chip,b.dataset.lesson)};
  });
  $$('[data-entity]').forEach(td=>{
   td.onclick=()=>{if(studioPick)studioPlace(td)};
@@ -605,17 +631,18 @@ function studioRoomMenu(anchor,id,fullEditor=false){
  const old=studioRows.find(l=>l.id===id);if(!old)return;
  const menu=document.createElement('div');menu.id='studio-room-menu';
  menu.setAttribute('role','dialog');menu.setAttribute('aria-label','Выбор кабинета');
- const heading=studioSubject(old)+' · '+(lookup('classes',old.classId)?.name||'');
+ const heading=studioSubject(old)+' · '+(lookup('classes',old.classId)?.name||'')+(old.slot?' · '+old.slot+'-й урок':'');
  const scopeLabel=studioPeriod==='base'?'Все уроки этого дня недели':'Все уроки этой даты';
  menu.innerHTML=`<header><strong>${h(heading)}</strong><button type="button" data-room-cancel>Отменить</button></header>
   ${old.teacherId?`<label class="studio-room-scope">Назначить <select id="studio-room-scope"><option value="lesson">На этот урок</option><option value="day">${scopeLabel}</option><option value="free">На свободные уроки дня</option></select></label>`:''}
   <div class="studio-room-actions"><button type="button" data-room-value="__auto" class="${old.roomMode!=='manual'?'active':''}">Автоподбор</button><button type="button" data-room-value="__none" class="${old.roomMode==='manual'&&!old.roomId?'active':''}">Без кабинета</button></div>
+  <div class="studio-room-key"><span>Свободен</span><span>Занят</span><span>Недоступен</span></div>
   <div class="studio-room-options"></div><div class="studio-room-pages" hidden></div>
   ${fullEditor?'<button type="button" data-room-edit>Редактировать урок</button>':''}`;
  document.body.append(menu);
  const point={...studioPointer},scope=menu.querySelector('#studio-room-scope'),choices=menu.querySelector('.studio-room-options'),nav=menu.querySelector('.studio-room-pages');
  const columns=Math.max(3,Math.min(6,Math.floor((innerWidth-24)/76)));
- const pageSize=columns*Math.max(1,Math.min(10,Math.floor((innerHeight-(fullEditor?206:174))/34)));
+ const pageSize=columns*Math.max(1,Math.min(10,Math.floor(((window.ParallelAndroid?innerHeight*.9:innerHeight)-(fullEditor?230:198))/(window.ParallelAndroid?41:36))));
  menu.style.setProperty('--room-cols',columns);
  let page=0;
  const update=()=>{

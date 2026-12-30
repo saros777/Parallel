@@ -75,6 +75,9 @@
   position:sticky; top:0; z-index:4; background:var(--surface); font-size:11px; padding:1px 2px;
  }
  #studio-workspace .studio-matrix thead tr:nth-child(2) th { top:var(--phone-head,20px)!important; }
+ #studio-workspace .studio-matrix thead th.target-ok { background:#c8ebd9; color:#114f32; }
+ #studio-workspace .studio-matrix thead th.target-bad { background:#f8ced4; color:#811f32; }
+ #studio-workspace .studio-matrix thead th.studio-hover-head:not(.target-ok,.target-bad) { background:#daeaff; }
  #studio-workspace .studio-matrix thead tr:first-child th:first-child { z-index:6; left:0; }
  #studio-workspace .studio-matrix tbody th {
   position:sticky; left:0; z-index:2; font-size:clamp(9px,var(--phone-font,11px),12px); padding:0 3px;
@@ -83,7 +86,7 @@
   font-size:clamp(7px,min(var(--phone-font),calc(91cqh / var(--stack-rows,1)),calc((100cqw / var(--stack-columns,1) - 1px) / var(--text-em,1.8))),14px)!important;
   line-height:1; padding:0 1px!important; min-height:0!important; border-radius:0;
  }
- body:not([data-phone-size="detail"]) #studio-workspace .studio-card .studio-room-chip { display:none; }
+ body:not([data-phone-size="detail"]) #studio-workspace .studio-tray .studio-room-chip { display:none; }
  body:not([data-phone-size="detail"]) #studio-workspace .studio-matrix tfoot { display:none; }
  .cover-workspace .cover-pane { max-height:none; }
  .cover-workspace .cover-pane .pane-content { overflow:visible; }
@@ -150,7 +153,8 @@
  #phone-search { width:100%; }
  #phone-results { display:grid;gap:4px;margin-top:6px; }
  #phone-results button,.phone-lesson { width:100%;text-align:left;min-height:44px;white-space:normal; }
- .phone-lesson+.phone-lesson { margin-top:5px; }
+ .phone-part { display:flex;gap:6px;margin-block:5px; }
+ .phone-part [data-part-room] { flex:none;color:#154eb2; }
  .studio-page .studio-grid { overscroll-behavior:contain; }
  body:not([data-phone-size="detail"]) #studio-workspace .studio-matrix .studio-stack > .studio-card.lesson {
   --text-em:var(--compact-em,2)!important;
@@ -165,6 +169,35 @@
  body[data-phone-size="read"] .studio-matrix .studio-card-text:not([data-secondary=""])::after {
   content:attr(data-secondary);font-size:9px;line-height:1.15;max-width:100%;overflow:hidden;text-overflow:ellipsis;
  }
+ /* Keep the class and its real room control on the same line in day overview.
+    Room and class have separate targets even when the room is still unassigned. */
+ body:not([data-phone-size="detail"]) #studio-workspace .studio-matrix .studio-stack > .phone-with-room.lesson {
+  gap:0;padding:0!important;display:grid!important;grid-template-columns:minmax(0,1fr) 46%;
+  grid-template-rows:100%;align-items:center;justify-items:stretch;
+ }
+ body:not([data-phone-size="detail"]) #studio-workspace .phone-with-room .studio-card-text::before {
+  font-size:clamp(7px,min(12px,87cqh,calc((54cqw - 1px) / var(--compact-em))),13px);
+  letter-spacing:-.025em;line-height:1;
+ }
+ body:not([data-phone-size="detail"]) #studio-workspace .phone-with-room .studio-card-text::after { content:none; }
+ body:not([data-phone-size="detail"]) #studio-workspace .studio-stack .phone-with-room .studio-room-chip {
+  display:grid;place-items:center;min-width:0;width:100%;height:100%;max-height:20px;
+  border:none;box-shadow:inset 0 0 0 1px #33567aa6;border-radius:2px;margin:0;padding:0;
+  font-size:clamp(7px,min(11px,78cqh,calc((46cqw - 2px) / var(--room-em))),12px);
+  line-height:1;font-weight:600;overflow:hidden;
+ }
+ body:not([data-phone-size="detail"]) #studio-workspace .phone-stack-rooms .studio-stack > .phone-with-room.lesson {
+  grid-template-columns:100%;grid-template-rows:50% 50%;justify-items:center;
+ }
+ body:not([data-phone-size="detail"]) #studio-workspace .phone-stack-rooms .phone-with-room .studio-card-text::before {
+  font-size:clamp(7px,min(14px,46cqh,calc((100cqw - 1px) / var(--compact-em))),14px);
+ }
+ body:not([data-phone-size="detail"]) #studio-workspace .phone-stack-rooms .studio-stack .phone-with-room .studio-room-chip {
+  width:min(100%,32px);font-size:clamp(7px,min(12px,42cqh,calc((100cqw - 2px) / var(--room-em))),12px);
+ }
+ /* Narrow simultaneous lessons open the chooser with one room button per lesson. */
+ body:not([data-phone-size="detail"]) #studio-workspace .studio-stack:has(>:nth-child(2)) .phone-with-room .studio-room-chip { display:none; }
+ body:not([data-phone-size="detail"]) #studio-workspace .studio-stack:has(>:nth-child(2)) > .phone-with-room.lesson { display:flex!important; }
  #studio-workspace .studio-matrix .phone-highlight th { background:#dbeafe; }
  #studio-workspace .studio-matrix .phone-highlight :is(td,th) { border-block-color:#4a84db; }
  #studio-workspace .studio-matrix thead th button {
