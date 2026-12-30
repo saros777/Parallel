@@ -318,9 +318,12 @@
      $('#dialog').close();
      studioTake(cards[+b.dataset.part].dataset.lesson);
     });
-    $$('[data-part-room]').forEach(b=>b.onclick=()=>{
+    $$('[data-part-room]').forEach(b=>b.onclick=event=>{
+     const card=cards[+b.dataset.partRoom];
+     studioPointer=studioPoint(event);
      $('#dialog').close();
-     cards[+b.dataset.partRoom].querySelector('[data-room-chip]').click();
+     // Replaying a card click would enter this cell's chooser again.
+     studioRoomMenu(card,card.dataset.lesson);
     });
    }else if(studioPick&&event.target.closest('[data-room-chip]')&&event.target.closest('[data-lesson]').dataset.lesson!==studioPick.id){
     event.preventDefault();event.stopPropagation();
