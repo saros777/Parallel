@@ -3,6 +3,36 @@
  const day=d=>new Date(d+'T12:00:00Z').getUTCDay();
  const add=(d,n)=>{const t=new Date(d+'T12:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10)};
  const monday=d=>add(d,-((day(d)+6)%7));
+ // These are document settings. Never infer teacher availability from a free
+ // column, or change dated exceptions when extending a week.
+ const weekdayNumber=date=>day(date)||7;
+ const inRange=(n,max)=>Number.isInteger(n)&&n>=1&&n<=max;
+ const weekLength=db=>inRange(db.meta?.daysPerWeek,7)?db.meta.daysPerWeek:5;
+ const dayLength=db=>inRange(db.meta?.lessonsPerDay,20)?db.meta.lessonsPerDay:9;
+ const workDays=db=>Array.from({length:weekLength(db)},(_,i)=>(i+1)%7);
+ const slotNumbers=db=>Array.from({length:dayLength(db)},(_,i)=>i+1);
+ function gridBounds(db){
+  let days=1,slots=1;
+  const check=(l,date=l.date,base=false)=>{
+   if(l.cancelled)return;
+   if(date&&(base||!l.parked))days=Math.max(days,weekdayNumber(date));
+   if(!l.parked&&inRange(l.slot,20))slots=Math.max(slots,l.slot);
+  };
+  for(const l of db.baseSchedule?.lessons||[])check(l,l.date,true);
+  for(const l of [...(db.lessons||[]),...(db.extraLessons||[])])check({...l,...db.overrides?.[l.id]});
+  for(const [id,l] of Object.entries(db.overrides||{})){
+   check(l,l.date||id.match(/@(\d{4}-\d{2}-\d{2})$/)?.[1]);
+  }
+  return {days,slots};
+ }
+ function importedBell(db,slot){
+  const times=(db.calls||[]).filter(c=>c.number===slot&&c.time);
+  return times.length&&times.every(c=>c.time===times[0].time)?times[0].time:'';
+ }
+ function bellTime(db,slot){
+  const t=db.meta?.bellTimes?.[slot];
+  return typeof t==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d - (?:[01]\d|2[0-3]):[0-5]\d$/.test(t)?t:'';
+ }
  const signature=l=>[l.classId,l.courseId||l.subjectId,l.groupId||l.groupName||'',day(l.date),l.slot].join('|');
  function anchor(db){
   if(db.baseSchedule)return db.baseSchedule.week;
@@ -44,7 +74,9 @@
    const dates=new Map(),sourceClasses=new Set();for(const l of db.lessons){sourceClasses.add(l.classId);if(start&&end&&(l.date<start||l.date>end))continue;if(!dates.has(l.classId))dates.set(l.classId,new Set());dates.get(l.classId).add(l.date)}
    // New projects store weekly templates, not thousands of generated annual rows.
    const year=(db.meta?.academicYear||base.week).match(/\d{4}/)?.[0]||base.week.slice(0,4),schoolStart=year+'-09-01',schoolEnd=(+year+1)+'-05-31',from=start&&start>schoolStart?start:schoolStart,to=end&&end<schoolEnd?end:schoolEnd;
-   for(const c of db.classes.filter(c=>!sourceClasses.has(c.id))){const ds=new Set();for(let d=from;d<=to;d=add(d,1))if(day(d)>=1&&day(d)<=5)ds.add(d);dates.set(c.id,ds)}
+   const teachingDays=weekLength(db),weekDates=new Set();
+   for(let d=from;d<=to;d=add(d,1))if(weekdayNumber(d)<=teachingDays)weekDates.add(d);
+   for(const c of db.classes)if(!sourceClasses.has(c.id))dates.set(c.id,weekDates);
    const movedOrigins=new Map();
    if(start&&end)for(const [id,patch] of Object.entries(db.overrides||{})){
     if(!patch.date||patch.date<start||patch.date>end)continue;
@@ -54,7 +86,7 @@
     if(!template||originals.has(template.id))continue;
     const exists=sourceClasses.has(template.classId)
      ?db.lessons.some(l=>l.classId===template.classId&&l.date===origin)
-     :origin>=schoolStart&&origin<=schoolEnd&&day(origin)>=1&&day(origin)<=5;
+     :origin>=schoolStart&&origin<=schoolEnd&&weekdayNumber(origin)<=teachingDays;
     if(exists){
      if(!movedOrigins.has(template.id))movedOrigins.set(template.id,[]);
      movedOrigins.get(template.id).push(origin);
@@ -102,6 +134,7 @@
  }
  function activeWeek(l,db){if(db.basePreview||db.studioResolvedRows||l.cycleWeeks!==2)return true;const week=Math.round((Date.parse(monday(l.date))-Date.parse(db.baseSchedule?.week||anchor(db)))/604800000);return ((week%2)+2)%2===(l.cyclePhase||0)}
  function targetAllowed(l,axis,entity){return l[axis==='teachers'?'teacherId':axis==='rooms'?'roomId':'classId']===entity}
- const api={targetAllowed,suspended,activeWeek,day,add,monday,signature,anchor,template,expand,commitBase,restrictions};
+ const api={targetAllowed,suspended,activeWeek,day,add,monday,signature,anchor,template,expand,commitBase,restrictions,
+  weekLength,dayLength,workDays,slotNumbers,weekdayNumber,gridBounds,bellTime,importedBell};
  root.StudioModel=api;if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

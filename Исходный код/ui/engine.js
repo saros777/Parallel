@@ -291,8 +291,10 @@ function directReplacementIssue(issue,patches,db){
  ));
 }
 function slotInfo(db,classId,date,slot,dayRows=effectiveRows(db,date,date)){
+ const bell=root.StudioModel?.bellTime(db,slot);
+ if(bell)return {time:bell,callId:null};
  const same=dayRows.find(x=>x.classId===classId&&x.date===date&&x.slot===slot)||db.lessons.find(x=>x.classId===classId&&x.slot===slot);
- return {time:same?.time||'',callId:same?.callId||null};
+ return {time:same?.time||root.StudioModel?.importedBell(db,slot)||'',callId:same?.callId||null};
 }
 function rebuild(db,date,classIds){
  const rows=effective(db).map(x=>({...x})),proposals=[];
@@ -318,9 +320,9 @@ function rebuild(db,date,classIds){
  return proposals;
 }
 function generateBase(db,template,options={}){
- const ids=new Set(options.classIds||db.classes.map(c=>c.id)),maxSlot=Math.max(1,Math.min(12,+options.maxSlot||8)),strategy=options.strategy||'balanced';
+ const ids=new Set(options.classIds||db.classes.map(c=>c.id)),limit=root.StudioModel?.dayLength(db)||9,maxSlot=Math.max(1,Math.min(limit,+options.maxSlot||limit)),strategy=options.strategy||'balanced';
  const rows=template.map(l=>({...l})),placed=rows.filter(l=>!l.cancelled&&!l.parked),parked=rows.filter(l=>!l.cancelled&&l.parked&&ids.has(l.classId)),groups=[],seen=new Set(),unresolved=[];
- const baseDate=rows.map(l=>l.date).sort()[0]||new Date().toISOString().slice(0,10),baseMonday=addDays(baseDate,-((new Date(baseDate+'T12:00:00Z').getUTCDay()+6)%7)),dates=Array.from({length:5},(_,i)=>addDays(baseMonday,i));
+ const baseDate=rows.map(l=>l.date).sort()[0]||new Date().toISOString().slice(0,10),baseMonday=addDays(baseDate,-((new Date(baseDate+'T12:00:00Z').getUTCDay()+6)%7)),dates=Array.from({length:root.StudioModel?.weekLength(db)||5},(_,i)=>addDays(baseMonday,i));
  for(const lesson of parked){if(seen.has(lesson.id))continue;const block=lesson.blockId?parked.filter(l=>l.blockId===lesson.blockId):[lesson];block.forEach(l=>seen.add(l.id));groups.push(block.sort((a,b)=>(a.blockOffset||0)-(b.blockOffset||0)))}
  const teacher=id=>db.teachers.find(t=>t.id===id),allowed=l=>{const t=teacher(l.teacherId),day=new Date(l.date+'T12:00:00Z').getUTCDay();return (!t?.workDays?.length||t.workDays.includes(day))&&(!t?.allowedSlots?.length||t.allowedSlots.includes(l.slot))&&(!t?.availability||t.availability[day]?.includes(l.slot))};
  const gapCount=(key,id,date,list)=>{const slots=[...new Set(list.filter(l=>!l.cancelled&&!l.parked&&l[key]===id&&l.date===date).map(l=>l.slot))].sort((a,b)=>a-b);return slots.length?slots.at(-1)-slots[0]+1-slots.length:0};
@@ -330,7 +332,7 @@ function generateBase(db,template,options={}){
   if(strategy==='teachers')return teacherGaps*90+classGaps*25+late*3+same*8;
   return classGaps*55+teacherGaps*45+late*4+same*8;
  };
- groups.sort((a,b)=>{const ta=teacher(a[0].teacherId),tb=teacher(b[0].teacherId),ca=(ta?.allowedSlots?.length||maxSlot)*(ta?.workDays?.length||5),cb=(tb?.allowedSlots?.length||maxSlot)*(tb?.workDays?.length||5);return ca-cb||b.length-a.length});
+ groups.sort((a,b)=>{const ta=teacher(a[0].teacherId),tb=teacher(b[0].teacherId),ca=(ta?.allowedSlots?.length||maxSlot)*(ta?.workDays?.length||dates.length),cb=(tb?.allowedSlots?.length||maxSlot)*(tb?.workDays?.length||dates.length);return ca-cb||b.length-a.length});
  const patches=[];
  for(const block of groups){let best=null;
   for(const d of dates)for(let slot=1;slot+block.length-1<=maxSlot;slot++){
@@ -416,7 +418,7 @@ function optimize(db,date,options={}){
  const ids=options.classIds||db.classes.map(c=>c.id);
  const teachers=new Map(db.teachers.map(t=>[t.id,t]));
  const weekday=(new Date(date+'T12:00:00Z').getUTCDay()+6)%7;
- const weekEnd=options.pullForward?addDays(date,Math.max(0,4-weekday)):date;
+ const weekEnd=options.pullForward?addDays(date,Math.max(0,(root.StudioModel?.weekLength(db)||5)-1-weekday)):date;
  const template=root.StudioModel?.expand(db,date,weekEnd)||db.lessons;
  const originals=new Map(template.map(l=>[l.id,l]));
  const extras=new Set((db.extraLessons||[]).map(l=>l.id));

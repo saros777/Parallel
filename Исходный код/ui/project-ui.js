@@ -36,12 +36,12 @@ $('#save-file').textContent='Сохранить';$('#file').accept='.parallel,.j
 function projectCloseMenu(){projectMenu?.remove();projectMenu=null;$('#project-menu-button').setAttribute('aria-expanded','false')}
 $('#project-menu-button').onclick=e=>{
  e.stopPropagation();if(projectMenu){projectCloseMenu();return}
- const actions=[['new','Новое расписание','Ctrl+N'],['open','Открыть…','Ctrl+O'],['save','Сохранить','Ctrl+S'],['saveas','Сохранить как…','Ctrl+Shift+S'],['import','Импорт таблицы…',''],['export','Экспорт таблиц…','']];
+ const actions=[['new','Новое расписание','Ctrl+N'],['open','Открыть…','Ctrl+O'],['save','Сохранить','Ctrl+S'],['saveas','Сохранить как…','Ctrl+Shift+S'],['school','Настройки школы',''],['import','Импорт таблицы…',''],['export','Экспорт таблиц…','']];
  if(projectNative()?.YandexConnectionStatus)actions.splice(4,0,['yandex','Яндекс Диск…','']);
  projectMenu=document.createElement('div');projectMenu.id='project-menu';projectMenu.setAttribute('role','menu');
  projectMenu.innerHTML=actions.map(([id,text,key])=>`<button role="menuitem" data-project-command="${id}">${text}<small>${key}</small></button>`).join('')+(projectInfo?.recent?.length?'<hr><strong>Последние расписания</strong>'+projectInfo.recent.map((p,i)=>`<button role="menuitem" data-project-recent="${i}" title="${h(p)}">${h(p.split(/[\\/]/).at(-1))}</button>`).join(''):'');
  document.body.append(projectMenu);const rect=e.currentTarget.getBoundingClientRect();projectMenu.style.left=Math.max(6,Math.min(innerWidth-300,rect.left))+'px';projectMenu.style.top=(rect.bottom+4)+'px';$('#project-menu-button').setAttribute('aria-expanded','true');
- projectMenu.querySelectorAll('[data-project-command]').forEach(b=>b.onclick=()=>{const command=b.dataset.projectCommand;projectCloseMenu();({new:projectNew,open:projectOpen,save:()=>projectSave(),saveas:()=>projectSave(true),import:projectImportTable,export:projectExportTable,yandex:showYandexDisk})[command]()});
+ projectMenu.querySelectorAll('[data-project-command]').forEach(b=>b.onclick=()=>{const command=b.dataset.projectCommand;projectCloseMenu();({school:schoolSettings,new:projectNew,open:projectOpen,save:()=>projectSave(),saveas:()=>projectSave(true),import:projectImportTable,export:projectExportTable,yandex:showYandexDisk})[command]()});
  projectMenu.querySelectorAll('[data-project-recent]').forEach(b=>b.onclick=()=>{const i=+b.dataset.projectRecent;projectCloseMenu();projectOpen(i)});
 };
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('#project-menu,#project-menu-button'))projectCloseMenu()});
@@ -211,6 +211,7 @@ renderData=function(){
    <p><strong>${h(projectInfo?.name||'Без названия.parallel')}</strong></p>
    <p class="project-path">${h(projectInfo?.cloud?'Яндекс Диск · '+projectInfo.cloudProject:projectInfo?.path||'Файл ещё не выбран')}</p>
    <div class="project-actions"><button id="data-project-new">Новое</button><button id="data-project-open">Открыть…</button><button id="data-project-save" class="primary">Сохранить</button><button id="data-project-saveas">Сохранить как…</button></div>
+   ${schoolSummary()}
    <p>Каждое расписание — отдельный файл <strong>.parallel</strong>. Можно хранить несколько вариантов, копировать файл на флешку и открывать его на другом компьютере. Автовосстановление не заменяет команду сохранения в выбранный файл.</p>
   </section>
   <section class="panel">
@@ -229,6 +230,7 @@ renderData=function(){
    <p>Старые JSON-файлы открываются через «Открыть». При сохранении для них создаётся файл .parallel; исходный JSON не перезаписывается.</p>
   </section>
  </div>`;
+ $('#data-school-settings').onclick=schoolSettings;
  $('#data-project-new').onclick=projectNew;$('#data-project-open').onclick=()=>projectOpen();$('#data-project-save').onclick=()=>projectSave();$('#data-project-saveas').onclick=()=>projectSave(true);$('#data-table-import').onclick=projectImportTable;$('#data-table-export').onclick=()=>projectExportTable();$('#data-table-template').onclick=()=>projectExportTable(true);$('#project-recovery-folder').onclick=()=>fetch('/api/open-folder',{method:'POST'});$('#project-json-backup').onclick=()=>download('Расписание_резервная-копия.json',JSON.stringify({...db,preferences:settings}));
 };
 document.addEventListener('parallel:workspace-ready',async()=>{

@@ -263,20 +263,20 @@ def history_action(redo=False):
 
 def manual_and_reopen(folder):
     # A manually introduced gap must not be silently closed by the optimizer.
-    move_by_touch(3, 4)
+    move_by_touch(3, 9)
     history_action()
     history_action(redo=True)
     tap(wait_for("Пересчитать день", "Пересчёт"))
     tap(wait_for("Рассчитать предложения"))
     tap(wait_for("Применить 1 изменений", "Применить 1 изменение"))
-    saved = save(folder, "manual", 4)
-    print("Verified manual fourth period and one automatic replacement in exported file")
+    saved = save(folder, "manual", 9)
+    print("Verified manual ninth period and one automatic replacement in exported file")
     wait_for("Открыть")
     # Open the original again first so the file read cannot pass via in-memory state.
     for name in (SOURCE, "manual" + TAG + ".parallel"):
         reopen_document(name)
     recalculate(False)
-    loaded = save(folder, "reopened", 4)
+    loaded = save(folder, "reopened", 9)
     for key in ("overrides", "absences", "history", "baseSchedule"):
         if loaded[key] != saved[key]:
             raise ValueError(f"Reopening saved .parallel changed {key}")
@@ -380,6 +380,22 @@ def run(folder):
     print("PASS — SAF open, replacement, move, export, recovery and repeat calculation")
     phone_controls()
     check_teacher_room(folder)
+    before = verify(folder / SOURCE)
+    wait_for("9")
+    tap(wait_for("Файлы"))
+    tap(wait_for("Настройки школы"))
+    tap(wait_for("Увеличить число уроков", "+"))
+    tap(wait_for("Применить"))
+    tap(wait_for("Расписание"))
+    wait_for("10")
+    update_original(folder, check_change=True)
+    after = verify(folder / SOURCE)
+    if (after["meta"]["daysPerWeek"], after["meta"]["lessonsPerDay"]) != (5, 10):
+        raise ValueError("School settings were not saved in the open document")
+    for key in ("baseSchedule", "absences", "overrides", "teachers"):
+        if before[key] != after[key]:
+            raise ValueError("Changing school settings modified " + key)
+    print("PASS — default nine periods, edit grid and save without changing lessons")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 /* Full-window timetable editor. One click picks up, the next places; Escape cancels. */
 const SM=StudioModel;
-let studioPeriod='base',studioAxis='classes',studioTeacherSpan='week',studioTeacherDay=1,studioPick=null,studioWork=null,studioRows=[],studioRoomRows=[],studioDates=[],studioEntities=[],studioSlots=8,studioFilters={bottom:{mode:'all',value:''},side:{mode:'all',value:''}},studioGhost=null,studioRedo=[];
+let studioPeriod='base',studioAxis='classes',studioTeacherSpan='week',studioTeacherDay=1,studioPick=null,studioWork=null,studioRows=[],studioRoomRows=[],studioDates=[],studioEntities=[],studioSlots=9,studioFilters={bottom:{mode:'all',value:''},side:{mode:'all',value:''}},studioGhost=null,studioRedo=[];
 date=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow'}).format(new Date());
 let studioBottom=90,studioSide=160,studioResizeObserver=null;
 let studioUnfixedTeachers=false,studioLastEditDate='',studioLastEditPeriod='';
@@ -11,7 +11,7 @@ function studioPrintDate(){
  if(studioLastEditPeriod===studioPeriod&&studioDates.includes(studioLastEditDate))return studioLastEditDate;
  return studioPeriod==='weeks'?(studioDates.includes(date)?date:studioDates[0]):(studioDates.length===1?studioDates[0]:studioDates[studioTeacherDay-1]);
 }
-const studioFields=['classes','teachers','rooms','subjects','courses','groups','teacherSubjects','baseSchedule'];
+const studioFields=['meta','classes','teachers','rooms','subjects','courses','groups','teacherSubjects','baseSchedule'];
 const studioEditableBefore=editable;
 editable=function(extra=[]){return {...studioEditableBefore(),...Object.fromEntries([...studioFields,...extra].map(k=>[k,structuredClone(db[k]??(k==='baseSchedule'?null:[]))])),preferences:structuredClone(settings)}};
 function studioHistoryScope(roomOnly=false){
@@ -254,7 +254,7 @@ function studioConfirm(label,raw,carryId=null,{roomOnly=false,transferRoom=false
  ];
  studioPopup('Конфликт',`<ul>${notes.slice(0,4).map(n=>`<li>${h(n)}</li>`).join('')}</ul>${roomConflicts.length?`<p>При вытеснении кабинет будет снят с уроков (${proposal.cleared.length}).</p>`:''}${occupied.length?`<small>${occupied.slice(0,3).map(l=>h(lookup('classes',l.classId)?.name+' · '+studioSubject(l)+' · '+days[SM.day(l.date)]+' '+l.slot)).join('<br>')}</small>`:''}`,actions);
 }
-function studioTime(classId,d,slot){const l=studioRows.find(l=>l.classId===classId&&l.date===d&&l.slot===slot&&l.time)||db.lessons.find(l=>l.classId===classId&&l.slot===slot&&l.time);return {time:l?.time||'',callId:l?.callId||null}}
+function studioTime(classId,d,slot){const l=studioRows.find(l=>l.classId===classId&&l.date===d&&l.slot===slot&&l.time)||db.lessons.find(l=>l.classId===classId&&l.slot===slot&&l.time);const bell=SM.bellTime(db,slot);return {time:bell||l?.time||SM.importedBell(db,slot),callId:bell?null:l?.callId||null}}
 function studioPlacement(td,targetId=null){
  const old=studioRows.find(l=>l.id===studioPick?.id);if(!old)throw Error('Выберите урок');
  if(!SM.targetAllowed(old,studioAxis,td.dataset.entity))throw Error(studioAxis==='teachers'?'Выберите строку учителя этого урока':studioAxis==='rooms'?'Выберите строку кабинета этого урока':'Карточку можно разместить только в строке её класса');
@@ -434,7 +434,9 @@ function studioFreeRooms(rows,d,slot,teacherId=null){
 renderSchedule=function(){
  mode='week';compact=true;grade='all';classFilter='';
  const week=studioPeriod==='base'?SM.anchor(db):monday(date);
- const weekDates=Array.from({length:5},(_,i)=>E.addDays(week,i));studioDates=window.parallelPhoneDates?.(weekDates) ?? (studioAxis==='teachers'&&studioTeacherSpan==='day'?[studioPeriod==='weeks'?date:weekDates[Math.max(0,Math.min(4,studioTeacherDay-1))]]:weekDates);
+ const weekSize=SM.weekLength(db);
+ studioTeacherDay=Math.max(1,Math.min(weekSize,studioTeacherDay));
+ const weekDates=Array.from({length:weekSize},(_,i)=>E.addDays(week,i));studioDates=window.parallelPhoneDates?.(weekDates) ?? (studioAxis==='teachers'&&studioTeacherSpan==='day'?[studioPeriod==='weeks'?date:weekDates[studioTeacherDay-1]]:weekDates);
  studioWork=studioContext();
  const periodRows=(studioPeriod==='base'?E.effective(studioWork):E.effectiveBetween(studioWork,studioDates[0],studioDates.at(-1))).filter(l=>studioDates.includes(l.date));
  const categorized=studioReserveActive();
@@ -456,7 +458,7 @@ renderSchedule=function(){
  const rows=visible.filter(l=>!l.parked&&!l.suspended),roomRows=current.filter(l=>!l.parked&&!l.suspended);studioRoomRows=roomRows;
  const type=studioAxis==='general'?'classes':studioAxis,key=type==='classes'?'classId':type==='teachers'?'teacherId':'roomId';
  studioEntities=type==='classes'?selected():db[type].filter(e=>type==='teachers'&&window.parallelPhoneDates&&!focused||visible.some(l=>l[key]===e.id));
- studioSlots=Math.max(8,...visible.map(l=>l.slot));
+ studioSlots=Math.max(SM.dayLength(db),...current.filter(l=>!l.parked).map(l=>l.slot));
  const index=new Map();
  studioTeacherMaxParts=1;
  studioSharedTeacherRows=new Set();
@@ -470,7 +472,7 @@ renderSchedule=function(){
   }
  }
  $('#heading-actions').innerHTML='';
- if(typeof studioCanReuseView!=='function'||!studioCanReuseView()) $('#controls').innerHTML=`<div class="studio-toolbar"><div class="segmented"><button data-period="base" class="${studioPeriod==='base'?'active':''}">Основное расписание</button><button data-period="weeks" class="${studioPeriod==='weeks'?'active':''}">По неделям</button></div>${studioPeriod==='weeks'?dateBar()+'<button id="studio-today">Сегодня</button><button id="studio-copy-day">Копировать день</button>':''}<div class="segmented">${[['classes','Классы'],['teachers','Учителя'],['rooms','Кабинеты'],['general','Общее']].map(([k,n])=>`<button data-studio-axis="${k}" class="${studioAxis===k?'active':''}">${n}</button>`).join('')}</div>${studioAxis==='teachers'?`<button id="studio-unfixed-teachers" aria-pressed="${focused}" class="${focused?'active':''}">Без строгого кабинета</button><div class="segmented"><button data-teacher-span="week" class="${studioTeacherSpan==='week'?'active':''}">Неделя</button><button data-teacher-span="day" class="${studioTeacherSpan==='day'?'active':''}">День</button></div>${studioPeriod==='base'&&studioTeacherSpan==='day'?`<select id="studio-teacher-day" aria-label="День недели">${[1,2,3,4,5].map(d=>`<option value="${d}" ${studioTeacherDay===d?'selected':''}>${days[d]}</option>`).join('')}</select>`:''}`:''}<button id="class-choice">Выбор классов</button><button id="display-settings">Вид карточки</button><div class="studio-toolbar-actions" role="group" aria-label="Действия с расписанием"><button id="studio-calculate" title="${studioPeriod==='base'?'Подобрать варианты основного расписания':'Предложить замены и переносы для выбранного дня'}">${studioPeriod==='base'?'Рассчитать основу':'Пересчитать день'}</button><button id="studio-absence">Отсутствие</button><button id="studio-print">Печать</button><button id="studio-undo" title="Отменить" aria-label="Отменить" ${studioHistoryIndex(db.history)>=0?'':'disabled'}>↶</button><button id="studio-redo" title="Повторить" aria-label="Повторить" ${studioHistoryIndex(studioRedo)>=0?'':'disabled'}>↷</button></div></div>`;
+ if(typeof studioCanReuseView!=='function'||!studioCanReuseView()) $('#controls').innerHTML=`<div class="studio-toolbar"><div class="segmented"><button data-period="base" class="${studioPeriod==='base'?'active':''}">Основное расписание</button><button data-period="weeks" class="${studioPeriod==='weeks'?'active':''}">По неделям</button></div>${studioPeriod==='weeks'?dateBar()+'<button id="studio-today">Сегодня</button><button id="studio-copy-day">Копировать день</button>':''}<div class="segmented">${[['classes','Классы'],['teachers','Учителя'],['rooms','Кабинеты'],['general','Общее']].map(([k,n])=>`<button data-studio-axis="${k}" class="${studioAxis===k?'active':''}">${n}</button>`).join('')}</div>${studioAxis==='teachers'?`<button id="studio-unfixed-teachers" aria-pressed="${focused}" class="${focused?'active':''}">Без строгого кабинета</button><div class="segmented"><button data-teacher-span="week" class="${studioTeacherSpan==='week'?'active':''}">Неделя</button><button data-teacher-span="day" class="${studioTeacherSpan==='day'?'active':''}">День</button></div>${studioPeriod==='base'&&studioTeacherSpan==='day'?`<select id="studio-teacher-day" aria-label="День недели">${weekDates.map((_,i)=>i+1).map(d=>`<option value="${d}" ${studioTeacherDay===d?'selected':''}>${days[d%7]}</option>`).join('')}</select>`:''}`:''}<button id="class-choice">Выбор классов</button><button id="display-settings">Вид карточки</button><div class="studio-toolbar-actions" role="group" aria-label="Действия с расписанием"><button id="studio-calculate" title="${studioPeriod==='base'?'Подобрать варианты основного расписания':'Предложить замены и переносы для выбранного дня'}">${studioPeriod==='base'?'Рассчитать основу':'Пересчитать день'}</button><button id="studio-absence">Отсутствие</button><button id="studio-print">Печать</button><button id="studio-undo" title="Отменить" aria-label="Отменить" ${studioHistoryIndex(db.history)>=0?'':'disabled'}>↶</button><button id="studio-redo" title="Повторить" aria-label="Повторить" ${studioHistoryIndex(studioRedo)>=0?'':'disabled'}>↷</button></div></div>`;
  const problems=E.conflicts(studioWork,rows),problemIds=new Set(problems.flatMap(x=>x.lessonIds));
  const paint={index,problemIds,problems,key,side,bottom,rows,roomRows};if(typeof studioUpdateExisting==='function'&&studioUpdateExisting(paint))return;
  const freeFooter=['teachers','rooms'].includes(studioAxis)?`<tfoot><tr><th title="Свободные кабинеты">Своб.</th>${studioDates.map(d=>Array.from({length:studioSlots},(_,i)=>{const free=studioFreeRooms(roomRows,d,i+1);return `<td title="${h(free.title)}">${h(free.text)}</td>`}).join('')).join('')}</tr></tfoot>`:'';
@@ -484,7 +486,7 @@ renderSchedule=function(){
   if(studioUnfixedTeachers){
    const focusDate=studioPrintDate();
    studioTeacherSpan='day';
-   if(focusDate){if(studioPeriod==='weeks')date=focusDate;else studioTeacherDay=SM.day(focusDate)||1}
+   if(focusDate){if(studioPeriod==='weeks')date=focusDate;else studioTeacherDay=SM.weekdayNumber(focusDate)}
   }
   render();
  };
@@ -676,7 +678,7 @@ function studioColumnLayout(gridWidth){
  const day=studioDates.length===1,teachers=studioAxis==='teachers',focused=studioTeacherFocus();
  const entity=focused?156:teachers?110:44,columns=studioSlots*Math.max(1,studioDates.length);
  const available=(gridWidth-entity)/columns;
- const minimum=focused?(day?66:58):teachers?44:32;
+ const minimum=focused?(day?66:58):teachers?44:26;
  const maximum=focused?(day?146:84):day?78:Infinity;
  const card=Math.max(minimum,Math.min(maximum,available));
  // Keep the lesson headers aligned while leaving space for side-by-side cards.
@@ -715,8 +717,8 @@ function studioBindSplit(){
 }
 function showBaseGenerator(){
  const count=SM.template(db).filter(l=>l.parked&&!l.cancelled&&selected().some(c=>c.id===l.classId)).length;
- dialog('Расчёт основного расписания',`<p>В нижней области для выбранных классов: <strong>${count}</strong> неразмещённых карточек.</p><label class="field">Максимальный номер урока<input id="base-max-slot" type="number" min="4" max="12" value="8"></label><p class="hint">Будут рассчитаны три безопасных варианта. Учитываются занятость классов и учителей, рабочие дни, разрешённые уроки, подгруппы, спарки и правила кабинетов. Закреплённые и уже размещённые карточки сохраняются. Результат применяется только после выбора.</p>`,[{text:'Рассчитать варианты',class:'primary',action:()=>{
-  const maxSlot=+$('#base-max-slot').value;if(!Number.isInteger(maxSlot)||maxSlot<4||maxSlot>12){message('Максимальный урок: от 4 до 12.');return}
+ dialog('Расчёт основного расписания',`<p>В нижней области для выбранных классов: <strong>${count}</strong> неразмещённых карточек.</p><label class="field">Максимальный номер урока<input id="base-max-slot" type="number" required min="1" max="${SM.dayLength(db)}" value="${SM.dayLength(db)}"></label><p class="hint">Будут рассчитаны три обычных варианта и один аварийный. Учитываются занятость классов и учителей, рабочие дни, разрешённые уроки, подгруппы, спарки и правила кабинетов. Закреплённые и уже размещённые карточки сохраняются. Результат применяется только после выбора.</p>`,[{text:'Рассчитать варианты',class:'primary',action:()=>{
+  const maxSlot=+$('#base-max-slot').value;if(!Number.isInteger(maxSlot)||maxSlot<1||maxSlot>SM.dayLength(db)){$('#base-max-slot').reportValidity();return}
   const labels={balanced:'Сбалансированный',compact:'Компактнее для классов',teachers:'Меньше окон учителей',emergency:'Аварийный: допустить спарку учителя'},results=['balanced','compact','teachers','emergency'].map(strategy=>E.generateBase(db,SM.template(db),{classIds:selected().map(c=>c.id),maxSlot,strategy}));
   $('#dialog').close();dialog('Варианты основного расписания',`<p>Выберите вариант. Все изменения можно отменить одной стрелкой «Назад».</p><div class="generator-variants">${results.map((r,i)=>`<label><input type="radio" name="base-variant" value="${i}" ${i===0?'checked':''}><strong>${labels[r.strategy]}</strong><span>${r.patches.length} размещено · ${r.unresolved.length} не размещено${r.strategy==='emergency'?' · конфликты будут отмечены':''}</span></label>`).join('')}</div><div class="table-wrap"><table class="data-table"><thead><tr><th>Класс</th><th>Предмет</th><th>Предложение</th></tr></thead><tbody>${results[0].patches.slice(0,80).map(p=>`<tr><td>${h(lookup('classes',p.after.classId)?.name)}</td><td>${h(studioSubject(p.after))}</td><td>${days[SM.day(p.after.date)]}, урок ${p.after.slot}</td></tr>`).join('')}</tbody></table></div><p class="hint">Аварийный вариант выбирайте только как крайний: он допускает одновременные карточки одного учителя, но не пересечения классов. В таблице показаны первые 80 назначений.</p>`,[{text:'Не применять',action:()=>$('#dialog').close()},{text:'Применить выбранный вариант',class:'primary',action:()=>{const r=results[+$('input[name="base-variant"]:checked').value];if(!r.patches.length){message('Для выбранного варианта нет применимых изменений.');return}studioApply('Расчёт основного расписания: '+labels[r.strategy],r.patches,r.strategy==='emergency')}}]);
  }}]);
@@ -732,12 +734,12 @@ showLesson=function(id,initial){
  const roomChoices=[{id:'__auto',name:old.roomMode==='auto'&&old.roomId?'Автоматически · '+roomName(old.roomId):'Автоматически'},{id:'__none',name:'Нет'},...db.rooms];
  const editDates=[...new Set([...studioDates,old.date])].sort();
  const groups=db.groups.filter(g=>g.classId===old.classId);const originalGroup=old.groupId||groups.find(g=>g.name===old.groupName)?.id||'';
- dialog(id?'Редактировать урок':'Добавить урок',`<p>${h(lookup('classes',old.classId)?.name)} · ${studioPeriod==='base'?'основное расписание':'выбранная неделя'}</p><div class="form-grid"><label>Предмет<select id="studio-edit-subject">${options(db.subjects,old.subjectId)}</select></label><label>Учитель<select id="studio-edit-teacher">${options(db.teachers,old.teacherId,'Не назначен')}</select></label><label>Кабинет<select id="studio-edit-room">${options(roomChoices,roomSelection)}</select></label><label>Подгруппа<select id="studio-edit-group">${options(groups,originalGroup,'Весь класс')}</select></label><label>День<select id="studio-edit-day">${editDates.map(d=>`<option value="${d}" ${d===old.date?'selected':''}>${days[SM.day(d)]}${studioPeriod==='weeks'?' '+fmt(d):''}</option>`).join('')}</select></label><label>Номер урока<input id="studio-edit-slot" type="number" min="1" max="20" value="${old.slot}"></label><label>Время (чч:мм - чч:мм)<input id="studio-edit-time" value="${h(old.time||E.slotInfo(db,old.classId,old.date,old.slot).time||'')}" placeholder="08:30 - 09:15"></label><label class="checkbox-line"><input id="studio-edit-lock" type="checkbox" ${old.locked?'checked':''}>Закрепить урок</label></div><p id="studio-edit-error" role="alert" class="error"></p>`,[{text:'Отмена',action:()=>$('#dialog').close()},...(id?[{text:'В резерв',action:()=>studioApply('Убрать в резерв',[{id:old.id,before:old,after:{...old,parked:true,parkingArea:'bottom'}}])}]:[]),{text:'Сохранить',class:'primary',action:()=>{
-  const slot=+$('#studio-edit-slot').value,d=$('#studio-edit-day').value;if(!Number.isInteger(slot)||slot<1||slot>20){$('#studio-edit-error').textContent='Номер урока от 1 до 20';return}
+ dialog(id?'Редактировать урок':'Добавить урок',`<p>${h(lookup('classes',old.classId)?.name)} · ${studioPeriod==='base'?'основное расписание':'выбранная неделя'}</p><div class="form-grid"><label>Предмет<select id="studio-edit-subject">${options(db.subjects,old.subjectId)}</select></label><label>Учитель<select id="studio-edit-teacher">${options(db.teachers,old.teacherId,'Не назначен')}</select></label><label>Кабинет<select id="studio-edit-room">${options(roomChoices,roomSelection)}</select></label><label>Подгруппа<select id="studio-edit-group">${options(groups,originalGroup,'Весь класс')}</select></label><label>День<select id="studio-edit-day">${editDates.map(d=>`<option value="${d}" ${d===old.date?'selected':''}>${days[SM.day(d)]}${studioPeriod==='weeks'?' '+fmt(d):''}</option>`).join('')}</select></label><label>Номер урока<input id="studio-edit-slot" type="number" min="1" max="${studioSlots}" value="${old.slot}"></label><label>Время (чч:мм - чч:мм)<input id="studio-edit-time" value="${h(old.time||E.slotInfo(db,old.classId,old.date,old.slot).time||'')}" placeholder="08:30 - 09:15"></label><label class="checkbox-line"><input id="studio-edit-lock" type="checkbox" ${old.locked?'checked':''}>Закрепить урок</label></div><p id="studio-edit-error" role="alert" class="error"></p>`,[{text:'Отмена',action:()=>$('#dialog').close()},...(id?[{text:'В резерв',action:()=>studioApply('Убрать в резерв',[{id:old.id,before:old,after:{...old,parked:true,parkingArea:'bottom'}}])}]:[]),{text:'Сохранить',class:'primary',action:()=>{
+  const slot=+$('#studio-edit-slot').value,d=$('#studio-edit-day').value;if(!Number.isInteger(slot)||slot<1||slot>studioSlots){$('#studio-edit-error').textContent='Номер урока от 1 до '+studioSlots;return}
   const group=db.groups.find(g=>g.id===$('#studio-edit-group').value);
   const clock=$('#studio-edit-time').value.trim();if(clock&&!/^([01]\d|2[0-3]):[0-5]\d\s*[-–]\s*([01]\d|2[0-3]):[0-5]\d$/.test(clock)){$('#studio-edit-error').textContent='Время: чч:мм - чч:мм';return}
   const roomValue=$('#studio-edit-room').value,automatic=roomValue==='__auto';
-  const after={...old,subjectId:$('#studio-edit-subject').value,teacherId:$('#studio-edit-teacher').value||null,roomId:automatic?old.roomId||null:roomValue==='__none'?null:roomValue,roomMode:automatic?'auto':'manual',roomHint:roomValue===roomSelection?old.roomHint:null,groupId:group?.id||null,groupName:group?.name||null,profileAudience:group?.id===originalGroup?old.profileAudience:null,date:d,slot,locked:$('#studio-edit-lock').checked,...E.slotInfo(db,old.classId,d,slot),time:$('#studio-edit-time').value.trim()};
+  const after={...old,subjectId:$('#studio-edit-subject').value,teacherId:$('#studio-edit-teacher').value||null,roomId:automatic?old.roomId||null:roomValue==='__none'?null:roomValue,roomMode:automatic?'auto':'manual',roomHint:roomValue===roomSelection?old.roomHint:null,groupId:group?.id||null,groupName:group?.name||null,profileAudience:group?.id===originalGroup?old.profileAudience:null,date:d,slot,locked:$('#studio-edit-lock').checked,...(id&&old.date===d&&old.slot===slot?{}:E.slotInfo(db,old.classId,d,slot)),time:clock};
   studioConfirm('Редактирование урока',[{id:old.id,before:old,after}],null,{
    transferRoom:!automatic&&(roomValue!==roomSelection||studioRoomPosition(old)!==studioRoomPosition(after))
   });
@@ -752,6 +754,15 @@ showLesson=function(id,initial){
   }
   if(roomSelect.selectedOptions[0]?.disabled)roomSelect.value='__auto';
  };
+ let manualTime=false;
+ $('#studio-edit-time').oninput=()=>{manualTime=true};
+ const updateTime=()=>{
+  const slot=$('#studio-edit-slot').valueAsNumber,day=$('#studio-edit-day').value;
+  if(!manualTime&&Number.isInteger(slot)&&slot>0&&slot<=studioSlots)
+   $('#studio-edit-time').value=day===old.date&&slot===old.slot&&old.time?old.time:studioTime(old.classId,day,slot).time;
+ };
+ $('#studio-edit-slot').oninput=updateTime;
+ $('#studio-edit-day').onchange=updateTime;
  $('#studio-edit-teacher').onchange=refreshRooms;
  $('#studio-edit-subject').onchange=refreshRooms;
  refreshRooms();

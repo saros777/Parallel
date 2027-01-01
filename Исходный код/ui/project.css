@@ -50,3 +50,30 @@
 #course-group-checks label{display:inline-flex;align-items:center;gap:6px;padding:4px 0;color:var(--text);font-size:13px}
 #course-group-checks input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0;accent-color:var(--accent)}
 #course-merge-note{margin:4px 0 0}
+.topbar>div:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#project-menu{max-height:calc(100dvh - 118px);overflow-y:auto}
+.school-summary{display:flex;align-items:center;flex-wrap:wrap;gap:12px;justify-content:space-between;border-block:1px solid var(--border);padding:14px 0;margin:14px 0}
+.school-summary div{min-width:0;overflow-wrap:anywhere}
+.school-summary small{display:block;margin-top:4px;color:var(--muted);font-size:13px}
+#dialog:has(#school-form){max-width:min(590px,96vw)}
+#school-form{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+#school-form .field{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:14px}
+#school-form input,#school-form select{min-width:0;width:100%;font:inherit}
+#school-form input[readonly]{background:var(--soft);color:var(--muted)}
+#school-form .hint{margin:-5px 0 0;line-height:1.45}
+.school-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px}
+.school-stepper{display:grid;grid-template-columns:40px minmax(0,1fr) 40px;gap:4px}
+#school-slots{text-align:center;appearance:textfield}
+#school-slots::-webkit-inner-spin-button{appearance:none}
+#school-form .school-stepper button{font-size:19px;padding:0;height:40px}
+#school-preview{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+#school-preview div{display:grid;grid-template-columns:repeat(var(--days),1fr);gap:3px;flex:1 1 210px}
+#school-preview span{background:#e8f1ff;color:#154697;padding:6px 0;font-weight:600;border-radius:4px;text-align:center}
+#school-bells{border-top:1px solid var(--border)}
+#school-bells summary{cursor:pointer;padding:14px 0;font-weight:600}
+.school-bell{display:grid;align-items:center;grid-template-columns:30px repeat(2,minmax(0,1fr));gap:8px;margin-top:6px;text-align:center}
+#school-error:empty{display:none}
+@media(max-width:440px){
+ .school-grid{grid-template-columns:minmax(0,1fr)}
+ #school-form .school-stepper{grid-template-columns:48px minmax(0,1fr) 48px}
+}

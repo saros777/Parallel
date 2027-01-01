@@ -93,7 +93,7 @@ function studioCopyDay(){
    const from=$('#copy-day-source').value,to=$('#copy-day-target').value;
    studioCancel();$('#dialog').close();
    date=to;studioLastEditDate=to;studioLastEditPeriod=studioPeriod;
-   if([0,6].includes(SM.day(to))){studioAxis='teachers';studioTeacherSpan='day'}
+   if(SM.weekdayNumber(to)>SM.weekLength(db)){studioAxis='teachers';studioTeacherSpan='day'}
    transact('Скопировано расписание '+fmt(from)+' на '+fmt(to),()=>{
     db.overrides=result.overrides;
     db.extraLessons=result.extraLessons;

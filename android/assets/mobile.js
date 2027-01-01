@@ -219,12 +219,14 @@
   $('#view').innerHTML=`<section class="panel phone-files">
    <h2>${h(projectInfo?.name||'Расписание')}</h2>
    <p>${db.classes.length} классов · ${db.teachers.length} учителей</p>
+   ${schoolSummary()}
    <div class="project-actions"><button id="phone-open" class="primary">Открыть файл</button>
    <button id="phone-save">Сохранить копию в файл</button>
    ${cloudRef?'':'<button id="phone-save-existing">Обновить существующий файл…</button>'}<button id="phone-drive">Яндекс Диск</button><button id="phone-new">Новое расписание</button></div>
    <p>Правки автоматически остаются на телефоне. Перед удалением приложения сохраните файл в отдельную папку.</p>
    <p>«Сохранить» обновляет открытый файл .parallel или открытое расписание на Яндекс Диске. Для расписания из старой версии можно указать файл через «Обновить существующий файл».</p>
-   <small>Параллель · Android · 5.4.56</small></section>`;
+   <small>Параллель · Android · 5.4.57</small></section>`;
+  $('#data-school-settings').onclick=schoolSettings;
   $('#phone-open').onclick=()=>projectOpen();
   $('#phone-save').onclick=()=>projectSave(true);
   $('#phone-save-existing')?.addEventListener('click',chooseExisting);

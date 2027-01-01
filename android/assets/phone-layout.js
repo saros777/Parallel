@@ -10,10 +10,13 @@
  };
  const view=()=>views[landscape.matches?'landscape':'portrait'];
  let baseDay=0,statusTimer=0;
- window.parallelPhoneDates=week=>view().span==='week'?week:[studioPeriod==='base'?week[baseDay]:date];
+ window.parallelPhoneDates=week=>{
+  baseDay=Math.min(baseDay,week.length-1);
+  return view().span==='week'?week:[studioPeriod==='base'?week[baseDay]:date];
+ };
  function moveDate(delta){
   studioCancel();
-  if(studioPeriod==='base')baseDay=Math.max(0,Math.min(4,baseDay+delta));
+  if(studioPeriod==='base')baseDay=Math.max(0,Math.min(SM.weekLength(db)-1,baseDay+delta));
   else date=E.addDays(date,delta*(view().span==='week'?7:1));
   render();
  }
@@ -67,12 +70,12 @@
   const columns=studioSlots*studioDates.length;
   const teacher=studioAxis==='teachers';
   const entity=teacher?(detail?124:short?108:Math.min(106,grid.clientWidth*.255)):detail?58:42;
-  const column=Math.max(detail?(teacher?76:61):columns>10?(fit&&short?11:fit?14:36):23,(grid.clientWidth-entity-1)/columns);
+  const column=Math.max(detail?(teacher?76:61):studioDates.length>1?(fit&&short?11:fit?14:36):23,(grid.clientWidth-entity-1)/columns);
   const head=short?18:fit&&grid.clientHeight<470?15:21,footer=detail&&['teachers','rooms'].includes(studioAxis)?24:0;
   const lanes=matrix.phoneLanes||[],weights=lanes.map(count=>1+(count-1)*.58);
   const available=grid.clientHeight-2*head-footer-1;
   const unit=Math.min(48,available/Math.max(1,weights.reduce((a,b)=>a+b,0)));
-  const stacked=teacher&&(columns>10||!fit||column<28);
+  const stacked=teacher&&(studioDates.length>1||!fit||column<24);
   matrix.classList.toggle('phone-stack-rooms',stacked);
   const rows=lanes.map((count,i)=>fit?Math.max(stacked?22:short?17:10,Math.floor(unit*weights[i]*10)/10):
    (detail?46:32)+(count-1)*(detail?27:19));
@@ -184,7 +187,7 @@
   if(!original)return;
   const {span,size,focus}=view(),day=span==='day',base=studioPeriod==='base';
   const filter=studioTeacherFocus();
-  const dates=base?(day?days[baseDay+1]:'Основа'):date.slice(8)+'.'+date.slice(5,7);
+  const dates=base?(day?days[(baseDay+1)%7]:'Основа'):date.slice(8)+'.'+date.slice(5,7);
   const range=day?'':studioDates[0].slice(8)+'.'+studioDates[0].slice(5,7)+' – '+studioDates.at(-1).slice(8)+'.'+studioDates.at(-1).slice(5,7);
   // The desktop renderer can reuse the existing toolbar across edits.
   placeHistory(false);
@@ -194,9 +197,9 @@
    <button id="phone-panels"></button>
    <div class="phone-date">
     <button id="phone-prev" aria-label="Предыдущ${day?'ий день':'ая неделя'}" ${base&&(!day||!baseDay)?'disabled':''}>‹</button>
-    ${base?day?'<select id="phone-base-day" aria-label="День недели">'+optionsFor(days.slice(1,6),String(baseDay))+'</select>':'<span>Основа</span>':
+    ${base?day?'<select id="phone-base-day" aria-label="День недели">'+optionsFor(SM.workDays(db).map(d=>days[d]),String(baseDay))+'</select>':'<span>Основа</span>':
      `<label class="phone-calendar"><span>${h(dates)}</span><input id="phone-date" aria-label="Дата расписания" type="date" value="${h(date)}"></label>`}
-    <button id="phone-next" aria-label="Следующ${day?'ий день':'ая неделя'}" ${base&&(!day||baseDay===4)?'disabled':''}>›</button>
+    <button id="phone-next" aria-label="Следующ${day?'ий день':'ая неделя'}" ${base&&(!day||baseDay===SM.weekLength(db)-1)?'disabled':''}>›</button>
    </div>
    <select id="phone-axis" aria-label="Строки расписания">${optionsFor(axes,studioAxis)}</select>
    <button id="phone-span" aria-label="${day?'Показать неделю':'Показать день'}">${day?'День':'Неделя'}</button>

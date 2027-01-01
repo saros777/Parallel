@@ -259,10 +259,58 @@
    for(const [key,rule] of Object.entries(policy.subjectRules||{}))if(rule.roomId===id)delete policy.subjectRules[key];
   }
  }
+ function schoolMeta(db,{school,academicYear,daysPerWeek,lessonsPerDay,bellTimes}){
+  const next={...db.meta};
+  school=String(school??'').trim();
+  if(!school||school.length>200)throw Error('Укажите название школы длиной до 200 символов.');
+  if(!Number.isInteger(daysPerWeek)||daysPerWeek<1||daysPerWeek>7)throw Error('Выберите от 1 до 7 учебных дней.');
+  if(!Number.isInteger(lessonsPerDay)||lessonsPerDay<1||lessonsPerDay>20)throw Error('Укажите целое число уроков от 1 до 20.');
+  const min=SM.gridBounds(db);
+  if(daysPerWeek<min.days&&daysPerWeek<SM.weekLength(db))
+   throw Error('Есть занятия в другие дни. Сначала перенесите их или оставьте не менее '+min.days+' учебных дней.');
+  if(lessonsPerDay<min.slots&&lessonsPerDay<SM.dayLength(db))
+   throw Error('В расписании занят '+min.slots+'-й урок. Сначала перенесите занятия за пределами новой сетки.');
+  if(academicYear!==next.academicYear){
+   const years=String(academicYear).trim().match(/^(\d{4})\s*[-–/]\s*(\d{4})$/);
+   if(!years||+years[1]<1900||+years[1]>9998||+years[2]!==+years[1]+1)throw Error('Укажите два последовательных года, например 2026–2027.');
+   const year=years[1]+'-'+years[2];
+   if(year!==next.academicYear&&hasDatedData(db))throw Error('В расписании есть данные на конкретные даты. Для другого учебного года создайте новое расписание с копированием справочников.');
+   next.academicYear=year;
+  }
+  if(bellTimes){
+   const times={...next.bellTimes};
+   let end='';
+   for(let slot=1;slot<=lessonsPerDay;slot++){
+    const value=bellTimes[slot];
+    if(value)times[slot]=value;
+    else delete times[slot];
+    const time=value||SM.importedBell(db,slot);
+    if(!time)continue;
+    const [from,to]=String(time).split(' - ');
+    if((value&&!SM.bellTime({meta:{bellTimes}},slot))||from>=to||from<end){
+     const e=Error('Проверьте звонки для урока № '+slot+'. Время окончания должно быть позже начала, без пересечения с предыдущим уроком.');
+     e.bellSlot=slot;
+     throw e;
+    }
+    end=to||'';
+   }
+   if(Object.keys(times).length)next.bellTimes=times;
+   else delete next.bellTimes;
+  }
+  return Object.assign(next,{school,daysPerWeek,lessonsPerDay});
+ }
+ function hasDatedData(db){
+  return !!(db.lessons?.length||db.extraLessons?.length||db.absences?.length||
+   db.calendar?.length||db.periods?.length||Object.keys(db.overrides||{}).length||
+   db.courses?.some(c=>c.startDate||c.endDate));
+ }
  function newProject(source,title,academicYear,copyDirectories=true){
   const year=academicYear.match(/\d{4}/)?.[0]||String(new Date().getFullYear()),sep=year+'-09-01',week=SM.monday(sep);
   const previousYear=+(source?.meta?.academicYear||year).match(/\d{4}/)?.[0]||+year,shift=d=>d?String(+d.slice(0,4)+(+year-previousYear))+d.slice(4):d;
   const out={meta:{schemaVersion:'1.0',subjectCatalogRevision:source?.meta?.subjectCatalogRevision||2,school:source?.meta?.school||'Школа',academicYear,projectName:title},classes:[],teachers:[],subjects:[],rooms:[],lessons:[],courses:[],groups:[],periods:[],calendar:[],calls:[],teacherSubjects:[],overrides:{},extraLessons:[],absences:[],history:[],preferences:{studioSuspensions:true},baseSchedule:{week,lessons:[]}};
+  out.meta.daysPerWeek=SM.weekLength(source||{});
+  out.meta.lessonsPerDay=SM.dayLength(source||{});
+  if(source?.meta?.bellTimes)out.meta.bellTimes=clone(source.meta.bellTimes);
   if(copyDirectories&&source){for(const k of ['classes','teachers','subjects','rooms','groups','calls','teacherSubjects'])out[k]=clone(source[k]||[]);out.preferences=clone(source.preferences||{});for(const c of source.courses||[])if(c.teacherId&&c.weeklyHours>0)upsertCourse(out,{...clone(c),id:uid('course'),weeklyCount:courseCount(c),startDate:shift(c.startDate),endDate:shift(c.endDate),term:academicYear})}
   return out;
  }
@@ -356,6 +404,17 @@
      state.baseSchedule={...state.baseSchedule,lessons:mergeRows(state.baseSchedule.lessons,changes)};
     }else state[key]=mergeRows(state[key],changes);
    }
+   // A scoped Undo must not remove a column/day used by a subsequent edit
+   // in a different view, or put a card outside a grid reduced later.
+   if(state.meta!==db.meta||state.baseSchedule!==db.baseSchedule||state.overrides!==db.overrides||state.extraLessons!==db.extraLessons){
+    const bound=SM.gridBounds(state);
+    if(bound.slots>SM.dayLength(state)||bound.days>SM.weekLength(state)){
+     const prev=SM.gridBounds(db);
+     const hides=(count,limit,oldCount,oldLimit)=>count>limit&&(count>oldCount||limit<oldLimit);
+     if(hides(bound.slots,SM.dayLength(state),prev.slots,SM.dayLength(db))||
+        hides(bound.days,SM.weekLength(state),prev.days,SM.weekLength(db)))throw conflict;
+    }
+   }
    // A later dated assignment can depend on a card created by this action.
    // Do not remove the source card while its dated exceptions still refer to it.
    const removedIds=(before=[],after=[])=>{
@@ -383,7 +442,7 @@
   const sheets=kinds.map(kind=>{
    let rows=[];
    if(kind==='classes')rows=db.classes.map(c=>[c.id,c.name,c.pupilCount??c.sourcePupilCount??0,label('teachers',c.classHeadId)||c.classHeadName||'',room(c.homeRoomId||policy.classRooms?.[c.id]?.[0])]);
-   if(kind==='teachers')rows=db.teachers.map(t=>{const rule=policy.teacherRules?.[t.id]||{mode:'preferred',rooms:policy.teacherRooms?.[t.id]?[policy.teacherRooms[t.id]]:[],forbidden:[]},rooms=ids=>(ids||[]).map(room).filter(Boolean).join(', ');return [t.id,t.name,t.shortName||short(t.name),t.color||'',(t.workDays||[1,2,3,4,5]).map(d=>dayNames[d]).join(', '),(t.allowedSlots||[]).join(', '),t.availability?Object.entries(t.availability).map(([d,s])=>dayNames[+d]+':'+s.join(',')).join(';'):'',rule.mode==='fixed'?'Строго':'Приоритет',rooms(rule.rooms),rooms(rule.forbidden),t.maxDailyLessons??'']});
+   if(kind==='teachers')rows=db.teachers.map(t=>{const rule=policy.teacherRules?.[t.id]||{mode:'preferred',rooms:policy.teacherRooms?.[t.id]?[policy.teacherRooms[t.id]]:[],forbidden:[]},rooms=ids=>(ids||[]).map(room).filter(Boolean).join(', ');return [t.id,t.name,t.shortName||short(t.name),t.color||'',(t.workDays||SM.workDays(db)).map(d=>dayNames[d]).join(', '),(t.allowedSlots||[]).join(', '),t.availability?Object.entries(t.availability).map(([d,s])=>dayNames[+d]+':'+s.join(',')).join(';'):'',rule.mode==='fixed'?'Строго':'Приоритет',rooms(rule.rooms),rooms(rule.forbidden),t.maxDailyLessons??'']});
    if(kind==='subjects')rows=db.subjects.map(s=>[s.id,s.name,db.preferences?.labels?.[s.id]||s.abbreviation||'']);
    if(kind==='rooms')rows=db.rooms.map(r=>{
     const {number,title}=roomDetails(r);
@@ -429,7 +488,7 @@
        if(match&&roomDetails(old).number!==room.number)throw Error('Кабинет с таким номером уже существует');
        Object.assign(record,room);
       }
-      if(kind==='teachers'){Object.assign(record,{shortName:get('short')||old?.shortName||short(name),color:get('color')||old?.color,workDays:get('days')?workDays(get('days')):old?.workDays||[1,2,3,4,5],allowedSlots:get('slots')?slots(get('slots')):old?.allowedSlots||[1,2,3,4,5,6,7,8]});if(record.color&&!/^#[0-9a-f]{6}$/i.test(record.color))throw Error('Цвет должен иметь вид #91b4dd');if(get('availability'))record.availability=availability(get('availability'));if(map.roomRule!==undefined||map.roomPriority!==undefined||map.roomForbidden!==undefined){const list=k=>get(k).split(/[,;]/).map(x=>x.trim()).filter(Boolean),roomNames=list('roomPriority'),forbiddenNames=list('roomForbidden'),mode=/^(строго|fixed)$/i.test(get('roomRule'))?'fixed':'preferred';if(mode==='fixed'&&roomNames.length!==1)throw Error('Для строгого кабинета укажите ровно один кабинет');if(roomNames.some(r=>forbiddenNames.includes(r)))throw Error('Кабинет одновременно приоритетный и запрещённый');deferredTeacherRooms.push({teacherId:record.id,mode,roomNames,forbiddenNames,sheet:sheet.name,row:n+1})}}
+      if(kind==='teachers'){Object.assign(record,{shortName:get('short')||old?.shortName||short(name),color:get('color')||old?.color,workDays:get('days')?workDays(get('days')):old?.workDays||SM.workDays(next),allowedSlots:get('slots')?slots(get('slots')):old?.allowedSlots||SM.slotNumbers(next)});if(record.color&&!/^#[0-9a-f]{6}$/i.test(record.color))throw Error('Цвет должен иметь вид #91b4dd');if(get('availability'))record.availability=availability(get('availability'));if(map.roomRule!==undefined||map.roomPriority!==undefined||map.roomForbidden!==undefined){const list=k=>get(k).split(/[,;]/).map(x=>x.trim()).filter(Boolean),roomNames=list('roomPriority'),forbiddenNames=list('roomForbidden'),mode=/^(строго|fixed)$/i.test(get('roomRule'))?'fixed':'preferred';if(mode==='fixed'&&roomNames.length!==1)throw Error('Для строгого кабинета укажите ровно один кабинет');if(roomNames.some(r=>forbiddenNames.includes(r)))throw Error('Кабинет одновременно приоритетный и запрещённый');deferredTeacherRooms.push({teacherId:record.id,mode,roomNames,forbiddenNames,sheet:sheet.name,row:n+1})}}
       if(kind==='teachers'&&map.maxDailyLessons!==undefined){
        if(get('maxDailyLessons'))record.maxDailyLessons=num('maxDailyLessons',null,1,20);
        else delete record.maxDailyLessons;
@@ -462,9 +521,9 @@
      }else {
       const cl=ref('classes',get('class'),true),subject=ref('subjects',get('subject'),true),teacher=ref('teachers',get('teacher')),room=ref('rooms',get('room')),group=get('group')?next.groups.find(g=>g.classId===cl.id&&(g.id===get('group')||norm(g.name)===norm(get('group')))):null;
       if(get('group')&&!group)throw Error('Не найдена подгруппа: '+get('group'));
-      let date;if(kind==='base'){const d=weekday(get('day'));if(d<1||d>5)throw Error('Основное расписание: выберите Пн–Пт');date=SM.add(SM.anchor(next),d-1)}else{date=get('date');if(/^\d{5}(?:\.\d+)?$/.test(date))date=new Date(Date.UTC(1899,11,30)+Math.round(+date)*86400000).toISOString().slice(0,10);if(/^\d{2}\.\d{2}\.\d{4}$/.test(date))date=date.split('.').reverse().join('-');if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date)))throw Error('Дата: ГГГГ-ММ-ДД или ДД.ММ.ГГГГ')}
+      let date;if(kind==='base'){const d=weekday(get('day'))||7;if(d>SM.weekLength(next))throw Error('Этот день не входит в учебную неделю школы');date=SM.add(SM.anchor(next),d-1)}else{date=get('date');if(/^\d{5}(?:\.\d+)?$/.test(date))date=new Date(Date.UTC(1899,11,30)+Math.round(+date)*86400000).toISOString().slice(0,10);if(/^\d{2}\.\d{2}\.\d{4}$/.test(date))date=date.split('.').reverse().join('-');if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date)))throw Error('Дата: ГГГГ-ММ-ДД или ДД.ММ.ГГГГ')}
       old=lessonIndex.get(get('id'));
-      record={...old,id:old?.id||get('id')||uid('lesson'),classId:cl.id,subjectId:subject.id,teacherId:teacher?.id||null,roomId:room?.id||null,roomMode:room?'manual':'auto',groupId:group?.id||null,groupName:group?.name||null,date,slot:num('slot',old?.slot||1,1,20),parked:/^(да|yes|true|1)$/i.test(get('parked')),parkingArea:'bottom',time:old?.time||''};
+      record={...old,id:old?.id||get('id')||uid('lesson'),classId:cl.id,subjectId:subject.id,teacherId:teacher?.id||null,roomId:room?.id||null,roomMode:room?'manual':'auto',groupId:group?.id||null,groupName:group?.name||null,date,slot:num('slot',old?.slot||1,1,SM.dayLength(next)),parked:/^(да|yes|true|1)$/i.test(get('parked')),parkingArea:'bottom',time:old?.time||''};
       record.cycleWeeks=map.phase!==undefined?(get('phase')?2:1):old?.cycleWeeks||1;record.cyclePhase=/^(II|2|вторая)$/i.test(get('phase'))?1:get('phase')?0:old?.cyclePhase||0;if(map.roomMode!==undefined)record.roomMode=/^(auto|авто|автоматически)$/i.test(get('roomMode'))?'auto':'manual';
       if(kind==='base'){const i=old?template.indexOf(old):-1;if(i<0)template.push(record);else template[i]=record;lessonIndex.set(record.id,record)}
       else if(originalIds.has(record.id)||(record.id.endsWith('@'+date)&&baseIds.has(record.id.slice(0,-11))))next.overrides[record.id]={...next.overrides[record.id],...record};else{const i=next.extraLessons.findIndex(l=>l.id===record.id);if(i<0)next.extraLessons.push(record);else next.extraLessons[i]=record}
@@ -481,6 +540,6 @@
   }catch(e){issues.push(pending.sheet+', строка '+pending.row+': '+e.message)}
   return {next,issues,counts,preview};
  }
- const api={names,columns,slots,weekday,availability,courseCount,courseGroups,combinedGroup,workingCopy,upsertCourse,removeCourse,removeDirectory,syncGroup,roomDetails,roomRecord,setRoomTeacher,newProject,historyEntry,restoreHistory,historyState,exportBook,importPlan,short,fields};
+ const api={names,columns,slots,weekday,availability,courseCount,courseGroups,combinedGroup,workingCopy,upsertCourse,removeCourse,removeDirectory,syncGroup,roomDetails,roomRecord,setRoomTeacher,schoolMeta,hasDatedData,newProject,historyEntry,restoreHistory,historyState,exportBook,importPlan,short,fields};
  root.ProjectModel=api;if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

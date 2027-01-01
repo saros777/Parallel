@@ -4,7 +4,7 @@ let revision=0,connected=false,saving=false,saveTimer=null,saveAgain=false,saveE
 let selectedLesson=null,coverLesson=null,coverTeacher='',coverClass='',coverShow='pending',axis='classes',compact=true,month='2026-09';
 const nativeRender=render,nativeCard=card,nativeData=renderData;
 mode='week';theme='light';document.documentElement.dataset.theme=theme;
-titles.schedule=['Расписание','Классы сверху вниз · Понедельник–пятница слева направо'];
+titles.schedule=['Расписание','Классы сверху вниз · Учебные дни слева направо'];
 titles.absences=['Замены','Отсутствие → урок → свободный преподаватель'];
 titles.data=['База и резервные копии','Автоматическое сохранение в приватной рабочей области'];
 document.querySelector('.sidebar-bottom').innerHTML='<strong>Рабочая база школы</strong><p>Автосохранение включено после подключения. ВШ не изменяется.</p><button id="theme-v2" class="text-button">Светлая / темная</button>';
@@ -21,6 +21,7 @@ render=function(){
 };
 renderStatus=function(){
  $('#school-label').textContent=loading?'Подключение к рабочей базе…':db.meta.school;
+ $('#school-label').title=db.meta.school;
  $('#year-label').textContent=db.meta.academicYear+' · Рабочая версия';
  $('#save-state').textContent=loading?'Загрузка':saveError?'Не сохранено':saving?'Сохраняется…':dirty?'Ожидает сохранения':connected?'Сохранено '+lastSaved:'Без подключения';
  $('#save-state').classList.toggle('unsaved',!!saveError||dirty);
@@ -111,11 +112,11 @@ renderSchedule=function(){
  $('#class-choice').onclick=showClassChoice;$('#display-settings').onclick=showSettings;
  $('#density').onclick=()=>{compact=!compact;render()};
  $$('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;render()});
- const dates=mode==='week'?Array.from({length:5},(_,i)=>E.addDays(monday(date),i)):[date];
+ const dates=mode==='week'?Array.from({length:SM.weekLength(db)},(_,i)=>E.addDays(monday(date),i)):[date];
  const ids=new Set(selected().map(c=>c.id));
  const rows=E.sortProfileRows(E.effective(db).filter(l=>dates.includes(l.date)&&ids.has(l.classId)&&!l.cancelled&&!l.parked),db);
  const entities=axis==='classes'?selected():db[axis].filter(x=>rows.some(l=>l[axis==='teachers'?'teacherId':'roomId']===x.id));
- const key=axis==='classes'?'classId':axis==='teachers'?'teacherId':'roomId',max=Math.max(8,...rows.map(l=>l.slot));
+ const key=axis==='classes'?'classId':axis==='teachers'?'teacherId':'roomId',max=Math.max(SM.dayLength(db),...rows.map(l=>l.slot));
  const warning=E.conflicts(db,rows).length,changed=rows.filter(x=>db.overrides[x.id]).length;
  $('#view').innerHTML=`<div class="board-meta"><span>${fmt(dates[0])}${dates.length>1?' – '+fmt(dates.at(-1)):''} · ${entities.length} ${axis==='classes'?'классов':axis==='teachers'?'учителей':'кабинетов'}</span><div><span class="legend-dot original"></span> Базовое <span class="legend-dot altered"></span> Изменено: ${changed} <span class="legend-dot absent"></span> Отсутствие <button id="open-warnings">${warning} замечаний</button></div></div><div class="matrix-scroll ${compact?'compact':''} ${mode==='week'?'weekly':'daily'}"><table class="matrix"><thead><tr><th class="entity-col" rowspan="2">${axis==='classes'?'Класс':axis==='teachers'?'Учитель':'Кабинет'}</th>${dates.map(d=>`<th colspan="${max}" class="day-header"><button data-day="${d}">${['Воскресенье','Понедельник','Вторник','Среда','Четверг','Пятница','Суббота'][new Date(d+'T12:00:00').getDay()]} <small>${fmt(d)}</small></button></th>`).join('')}</tr><tr>${dates.map(d=>Array.from({length:max},(_,i)=>`<th class="period-header ${i===0?'day-start':''}">${i+1}</th>`).join('')).join('')}</tr></thead><tbody>${entities.map(c=>`<tr><th class="entity-col">${h(axis==='teachers'?short(c.name):c.name)}</th>${dates.map(d=>Array.from({length:max},(_,i)=>{const ls=rows.filter(l=>l[key]===c.id&&l.date===d&&l.slot===i+1);return `<td class="${axis==='classes'?'drop-cell':''} ${i===0?'day-start':''}" ${axis==='classes'?`data-cell-class="${h(c.id)}" data-cell-date="${d}" data-cell-slot="${i+1}"`:''}>${ls.map(l=>card(l)).join('')|| (axis==='classes'?`<button class="empty-slot" data-add="${h(c.id)}|${d}|${i+1}" aria-label="Добавить ${h(c.name)} ${d} урок ${i+1}">+</button>`:'')}</td>`}).join('')).join('')}</tr>`).join('')}</tbody></table></div><div class="board-bottom"><span>Клик: карточка · Двойной клик: редактировать · Перетаскивание: перенос или обмен блоками подгрупп</span><button id="undo-board" ${db.history.length?'':'disabled'}>Отменить последнее действие</button></div><div id="lesson-inspector"></div>`;
  $('#open-warnings').onclick=()=>setRoute('conflicts');$('#undo-board').onclick=undo;
@@ -301,7 +302,7 @@ showPrint=function(){
  dialog('Печать расписания',`<p>${fmt(date)} · ${selected().length} выбранных классов</p><label class="field">Вариант печати<select id="print-layout"><option value="rows">Общая таблица: классы строками, уроки столбцами</option><option value="detail">Подробные карточки: несколько классов на странице</option></select></label><div class="form-grid"><label class="checkbox-line"><input type="checkbox" id="print-teachers">Печатать учителей</label><label class="checkbox-line"><input type="checkbox" id="print-rooms">Печатать кабинеты</label></div><p class="hint">A4, альбомная ориентация. В общей таблице печатается выбранный день. Чем больше подробностей в карточках, тем больше страниц. Проверьте предварительный просмотр.</p>`,[{text:'Печатать',class:'primary',action:()=>{
   if($('#print-layout').value==='detail'){oldShowPrint();return}
   const withTeachers=$('#print-teachers').checked,withRooms=$('#print-rooms').checked;
-  const rows=E.effective(db).filter(l=>l.date===date),max=Math.max(8,...rows.map(l=>l.slot));
+  const rows=E.effective(db).filter(l=>l.date===date),max=Math.max(SM.dayLength(db),...rows.map(l=>l.slot));
   $('#print-root').innerHTML=`<section class="print-class-rows"><h1>${h(db.meta.school)} · ${fmt(date)} · ${days[new Date(date+'T12:00:00').getDay()]}</h1><table><thead><tr><th>Класс</th>${Array.from({length:max},(_,i)=>`<th>${i+1}</th>`).join('')}</tr></thead><tbody>${selected().map(c=>`<tr><th>${h(c.name)}</th>${Array.from({length:max},(_,i)=>`<td>${rows.filter(l=>l.classId===c.id&&l.slot===i+1).map(l=>`<div class="print-row-card">${l.cancelled?'ОТМЕНА: ':''}<strong>${h(subjectName(l))}</strong>${l.groupName?` <span>(${h(l.groupName)})</span>`:''}${withTeachers?`<small>${h(short(teacherName(l.teacherId)))}</small>`:''}${withRooms&&l.roomId?`<small>${h(roomName(l.roomId))}</small>`:''}</div>`).join('')||'—'}</td>`).join('')}</tr>`).join('')}</tbody></table><p>Рабочая копия · ${fmt(date)} · изменения включены</p></section>`;
   $$('.print-row-card span').forEach(span=>{
    const label=span.textContent.slice(1,-1).trim();
@@ -349,8 +350,8 @@ function showAbsence(){
   <div class="absence-settings">
    <label class="field">С даты<input type="date" id="absence-start" value="${date}"></label>
    <label class="field">По дату включительно<input type="date" id="absence-end" value="${date}"></label>
-   <label class="field">С урока<input type="number" id="absence-from" min="1" max="20" value="1"></label>
-   <label class="field">По урок включительно<input type="number" id="absence-to" min="1" max="20" value="8"></label>
+   <label class="field">С урока<input type="number" id="absence-from" min="1" max="${SM.dayLength(db)}" value="1"></label>
+   <label class="field">По урок включительно<input type="number" id="absence-to" min="1" max="${SM.dayLength(db)}" value="${SM.dayLength(db)}"></label>
    <label class="field absence-wide">Причина<select id="absence-reason">${targets[initial].reasons}</select></label>
    <label class="field absence-wide">Основание / примечание<input id="absence-note" type="text"></label>
    <p class="hint absence-wide">Номера уроков применяются к каждому дню диапазона.</p>
@@ -362,7 +363,7 @@ function showAbsence(){
   const startSlot=$('#absence-from').valueAsNumber,endSlot=$('#absence-to').valueAsNumber;
   const reason=$('#absence-reason').value,note=$('#absence-note').value.trim();
   const error=$('#absence-error');
-  if(!ids.length||!startDate||!endDate||endDate<startDate||!Number.isInteger(startSlot)||!Number.isInteger(endSlot)||startSlot<1||endSlot>20||endSlot<startSlot){
+  if(!ids.length||!startDate||!endDate||endDate<startDate||!Number.isInteger(startSlot)||!Number.isInteger(endSlot)||startSlot<1||endSlot>SM.dayLength(db)||endSlot<startSlot){
    error.textContent=!ids.length?'Выберите хотя бы одного учителя или класс.':'Проверьте даты и номера уроков.';
    error.hidden=false;return;
   }

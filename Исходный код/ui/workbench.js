@@ -62,7 +62,7 @@ function wbBind(){
   el.ondragstart=e=>{
    if(l.locked||l.cancelled){e.preventDefault();message('Сначала снимите закрепление урока.');return}
    wbDrag={id:l.id,profile:el.dataset.profileOrigin||null,cache:new Map()};dragId=l.id;e.dataTransfer.setData('text/plain',l.id);e.dataTransfer.effectAllowed='move';
-   $('#wb-tooltip')?.remove();const dates=mode==='week'?Array.from({length:5},(_,i)=>E.addDays(monday(date),i)):[date];
+   $('#wb-tooltip')?.remove();const dates=mode==='week'?Array.from({length:SM.weekLength(db)},(_,i)=>E.addDays(monday(date),i)):[date];
    const local=W.slice(db,[l.date,...dates]);wbDrag.local=local;
    $$('.drop-cell').forEach(td=>{
     if(td.dataset.cellClass!==l.classId){td.classList.add('wb-drop-block');return}
@@ -119,7 +119,7 @@ bindProfileDrops=function(){};
 const wbSchedule=renderSchedule;
 renderSchedule=function(){
  $('#wb-tooltip')?.remove();wbActive=null;wbSchedule();
- const table=$('.matrix'),daysCount=mode==='week'?5:1,slots=$$('.period-header').length;
+ const table=$('.matrix'),daysCount=mode==='week'?SM.weekLength(db):1,slots=$$('.period-header').length;
  const width=Number(settings.boardWidth)||58,entityWidth=axis==='classes'?46:148;
  table.style.width=(entityWidth+slots*width)+'px';table.style.minWidth='0';table.style.maxWidth='none';
  const cols=document.createElement('colgroup');cols.innerHTML=`<col style="width:${entityWidth}px">${Array.from({length:slots},()=>`<col style="width:${width}px">`).join('')}`;table.prepend(cols);

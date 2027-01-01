@@ -27,7 +27,7 @@ showPrint=function(options){
  const drafts={...savedLayouts.layouts};
  let prefs={...drafts[initialView==='teachers'||initialView==='classes'?initialView:savedLayouts.view]},drawTimer,allFit=false,exporting=false;
  const native=window.DESKTOP?.native?window.go?.main?.DesktopBridge:null;
- const printVersion=window.DESKTOP?.version||'5.4.56';
+ const printVersion=window.DESKTOP?.version||'5.4.57';
  const shareMax=typeof native?.SendMAXSchedule==='function';
  const shareWeb=typeof native?.OpenChatPhoto==='function'&&typeof native?.ValidateChatDestination==='function';
  const sendMAXWeb=typeof native?.SendMAXWebPhoto==='function';
@@ -247,7 +247,7 @@ showPrint=function(options){
   return download(scheduleExportName(prefs.view,printDate)+'.pdf',doc.output('blob'),'application/pdf');
  }
  async function saveWord(){
-  const doc=WordExport.build({school:db.meta.school,date:printDate,groups:pageGroups,rows,prefs,subject:displaySubject,teacher:l=>short(teacherName(l.teacherId)),className:l=>lookup('classes',l.classId)?.name||'',room:l=>PrintTools.roomNumber(l.roomId?roomName(l.roomId):''),groupLabel:PrintTools.groupLabel,profileLines:(ls,cid)=>prefs.view==='teachers'?ls.map((lesson,start)=>({lesson,lane:null,lanes:Math.max(1,ls.length),start,span:1})):printParts(ls,lookup('classes',cid)?.name)});
+  const doc=WordExport.build({school:db.meta.school,lessonsPerDay:SM.dayLength(db),date:printDate,groups:pageGroups,rows,prefs,subject:displaySubject,teacher:l=>short(teacherName(l.teacherId)),className:l=>lookup('classes',l.classId)?.name||'',room:l=>PrintTools.roomNumber(l.roomId?roomName(l.roomId):''),groupLabel:PrintTools.groupLabel,profileLines:(ls,cid)=>prefs.view==='teachers'?ls.map((lesson,start)=>({lesson,lane:null,lanes:Math.max(1,ls.length),start,span:1})):printParts(ls,lookup('classes',cid)?.name)});
   const blob=await docx.Packer.toBlob(doc);
   const saved=await download(scheduleExportName(prefs.view,printDate)+'.docx',blob,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
   return saved===false?false:'Word сохранён. Разбиение страниц может отличаться от PDF.';
@@ -391,7 +391,7 @@ showPrint=function(options){
   const selectedClasses=prefs.scope==='all'?db.classes:screenClasses;
   const ids=new Set(selectedClasses.map(c=>c.id));rows=loadDay().filter(l=>ids.has(l.classId));
   classes=prefs.view==='teachers'?db.teachers.filter(t=>rows.some(l=>l.teacherId===t.id)).sort((a,b)=>a.name.localeCompare(b.name,'ru')).map(t=>({...t,name:short(t.name)})):selectedClasses;
-  const max=Math.max(8,...rows.map(l=>l.slot));
+  const max=Math.max(SM.dayLength(db),...rows.map(l=>l.slot));
   pageGroups=prefs.layout==='sections'?[
    {name:'1–4 классы',classes:classes.filter(c=>(c.grade||parseInt(c.name))<=4)},
    {name:'5–9 классы',classes:classes.filter(c=>(c.grade||parseInt(c.name))>=5&&(c.grade||parseInt(c.name))<=9)},

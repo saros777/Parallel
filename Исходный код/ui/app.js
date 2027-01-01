@@ -93,7 +93,7 @@ function renderSchedule(){
  $('#rebuild').onclick=showRebuild;$('#print').onclick=showPrint;
  $('#controls').innerHTML=`<div class="toolbar"><div class="toolbar-group"><button id="prev-date" aria-label="Предыдущий день">‹</button><input aria-label="Дата расписания" id="date" type="date" value="${date}" data-testid="input-date"><button id="next-date" aria-label="Следующий день">›</button><button id="today">Сегодня</button></div><div class="toolbar-group"><select id="grade" aria-label="Ступень"><option value="all">Вся школа</option><option value="primary">1–4 классы</option><option value="middle">5–9 классы</option><option value="senior">10–11 классы</option></select><select id="class" aria-label="Класс">${options(db.classes,classFilter,'Все классы')}</select><div class="segmented"><button data-mode="day" class="${mode==='day'?'active':''}">День</button><button data-mode="week" class="${mode==='week'?'active':''}">Неделя</button></div></div></div>
  <div class="filter-row"><select id="teacher-filter" aria-label="Учитель">${options(db.teachers,teacherFilter,'Все учителя')}</select><button id="class-choice">Выбрать классы</button><span class="spacer"></span>${[['subject','Предмет'],['teacher','Учитель'],['room','Кабинет'],['group','Подгруппа']].map(([k,v])=>`<label><input type="checkbox" data-setting="${k}" ${settings[k]?'checked':''}>${v}</label>`).join('')}<button id="display-settings">Вид слота</button></div>
- <div class="tabs-date">${Array.from({length:6},(_,i)=>{const d=E.addDays(monday(date),i);return `<button class="date-tab ${d===date?'active':''}" data-date="${d}">${['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота'][i]}<small>${fmt(d)}</small></button>`}).join('')}</div>`;
+ <div class="tabs-date">${Array.from({length:SM.weekLength(db)},(_,i)=>{const d=E.addDays(monday(date),i);return `<button class="date-tab ${d===date?'active':''}" data-date="${d}">${['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота'][i]}<small>${fmt(d)}</small></button>`}).join('')}</div>`;
  $('#grade').value=grade;
  $('#date').onchange=e=>{date=e.target.value||date;render()};$('#prev-date').onclick=()=>{date=E.addDays(date,mode==='week'?-7:-1);render()};$('#next-date').onclick=()=>{date=E.addDays(date,mode==='week'?7:1);render()};
  $('#today').onclick=()=>{date=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());render()};
@@ -103,7 +103,7 @@ function renderSchedule(){
  $$('[data-setting]').forEach(e=>e.onchange=()=>{settings[e.dataset.setting]=e.checked;render()});
  $$('[data-mode]').forEach(e=>e.onclick=()=>{mode=e.dataset.mode;render()});$$('[data-date]').forEach(e=>e.onclick=()=>{date=e.dataset.date;render()});
  const rows=filteredRows(date),conf=E.conflicts(db,E.effective(db).filter(x=>x.date===date));
- $('#view').innerHTML=`<div class="stat-line"><span><strong>${selected().length}</strong> классов</span><span><strong>${rows.filter(x=>!x.cancelled).length}</strong> занятий с учетом подгрупп</span><span><strong>${rows.filter(x=>db.overrides[x.id]).length}</strong> изменений</span><span><strong>${conf.length}</strong> замечаний за день</span></div>`+(mode==='day'?grid(date):Array.from({length:6},(_,i)=>{const d=E.addDays(monday(date),i);return `<section class="week-section"><div class="date-heading"><h2>${fmt(d)}</h2><span>${days[new Date(d+'T12:00:00').getDay()]}</span></div>${grid(d)}</section>`}).join(''))+'<p class="summary-note">Нажмите на урок для замены, отмены или редактирования. Перетащите карточку в другой слот того же класса. Пересечения исходных данных проверяются отдельно.</p>';
+ $('#view').innerHTML=`<div class="stat-line"><span><strong>${selected().length}</strong> классов</span><span><strong>${rows.filter(x=>!x.cancelled).length}</strong> занятий с учетом подгрупп</span><span><strong>${rows.filter(x=>db.overrides[x.id]).length}</strong> изменений</span><span><strong>${conf.length}</strong> замечаний за день</span></div>`+(mode==='day'?grid(date):Array.from({length:SM.weekLength(db)},(_,i)=>{const d=E.addDays(monday(date),i);return `<section class="week-section"><div class="date-heading"><h2>${fmt(d)}</h2><span>${days[new Date(d+'T12:00:00').getDay()]}</span></div>${grid(d)}</section>`}).join(''))+'<p class="summary-note">Нажмите на урок для замены, отмены или редактирования. Перетащите карточку в другой слот того же класса. Пересечения исходных данных проверяются отдельно.</p>';
  bindCards();
 }
 function card(l){
@@ -115,7 +115,7 @@ function card(l){
  <span class="lesson-bottom">${settings.room?`<span>${h(l.roomId?roomName(l.roomId).replace(/\s*\(.*/,''):'Каб. —')}</span>`:'<span></span>'}${l.cancelled?'<span class="tag">Отмена</span>':abs?'<span class="tag danger">Отсутствие</span>':changed?'<span class="tag blue">Изменено</span>':l.locked?'<span class="tag">Закреплен</span>':''}</span></button>`;
 }
 function grid(d){
- const cls=selected(),rows=filteredRows(d),max=Math.max(8,...rows.map(x=>x.slot));
+ const cls=selected(),rows=filteredRows(d),max=Math.max(SM.dayLength(db),...rows.map(x=>x.slot));
  if(!cls.length)return '<div class="empty-state"><h2>Классы не выбраны</h2><p>Измените фильтр ступени или выберите классы.</p></div>';
  return `<div class="schedule-scroll"><table class="schedule" style="min-width:${Math.max(850,cls.length*150+58)}px"><thead><tr><th>Урок</th>${cls.map(c=>`<th>${h(c.name)}</th>`).join('')}</tr></thead><tbody>${Array.from({length:max},(_,i)=>i+1).map(slot=>`<tr><td class="slot-label">${slot}<small>${h((rows.find(x=>x.slot===slot)?.time||'').split(' - ')[0])}</small></td>${cls.map(c=>`<td class="drop-cell" data-cell-class="${h(c.id)}" data-cell-date="${d}" data-cell-slot="${slot}">${rows.filter(l=>l.classId===c.id&&l.slot===slot).map(card).join('')||`<button class="empty-slot" data-add="${h(c.id)}|${d}|${slot}" aria-label="Добавить урок ${h(c.name)} ${d} ${slot}">+</button>`}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
@@ -155,7 +155,7 @@ function showLesson(id,initial){
  const groups=db.groups.filter(x=>x.classId===old.classId);
  const body=`<p class="hint">${h(lookup('classes',old.classId)?.name)} · ${fmt(old.date)} · ${id?'Исходная запись сохраняется отдельно':'Новый урок в локальном файле'}</p><div class="form-grid">
  <label class="field full">Предмет<select id="edit-subject">${options(db.subjects,old.subjectId)}</select></label>
- <label class="field">Дата<input id="edit-date" type="date" value="${old.date}"></label><label class="field">Номер урока<input id="edit-slot" type="number" min="1" max="20" value="${old.slot}"></label>
+ <label class="field">Дата<input id="edit-date" type="date" value="${old.date}"></label><label class="field">Номер урока<input id="edit-slot" type="number" min="1" max="${SM.dayLength(db)}" value="${old.slot}"></label>
  <label class="field">Начало<input id="edit-start" type="time" value="${h((old.time||'').split(' - ')[0])}"></label><label class="field">Окончание<input id="edit-end" type="time" value="${h((old.time||'').split(' - ')[1]||'')}"></label>
  <label class="field full">Учитель<select id="edit-teacher">${options(db.teachers,old.teacherId,'Не назначен')}</select></label>
  <label class="field">Кабинет<select id="edit-room">${options(db.rooms,old.roomId,'Не указан')}</select></label>
@@ -169,7 +169,7 @@ function showLesson(id,initial){
  if(id)actions.push({text:'Добавить подгруппу',action:()=>showLesson(null,{classId:old.classId,date:old.date,slot:old.slot})});
  actions.push({text:'Сохранить изменение',class:'primary',action:()=>{
   const dt=$('#edit-date').value,slot=+$('#edit-slot').value;
-  if(!dt||slot<1||slot>20||!Number.isInteger(slot)){message('Укажите корректную дату и номер урока.');return}
+  if(!dt||slot<1||slot>SM.dayLength(db)||!Number.isInteger(slot)){message('Укажите корректную дату и номер урока.');return}
   const start=$('#edit-start').value,end=$('#edit-end').value;
   if(!start||!end||end<=start){message('Укажите время начала и окончания урока. Окончание должно быть позже начала.');return}
   const patch={subjectId:$('#edit-subject').value,teacherId:$('#edit-teacher').value||null,roomId:$('#edit-room').value||null,date:dt,slot,groupName:$('#edit-group').value.trim()||null,locked:$('#edit-locked').checked,...E.slotInfo(db,old.classId,dt,slot)};
@@ -274,7 +274,7 @@ function showPrint(){
  }}]);
 }
 function buildPrint(dt,ids,n){
- const ls=E.effective(db).filter(x=>x.date===dt),max=Math.max(8,...ls.map(x=>x.slot));let out='';
+ const ls=E.effective(db).filter(x=>x.date===dt),max=Math.max(SM.dayLength(db),...ls.map(x=>x.slot));let out='';
  for(let i=0;i<ids.length;i+=n){
   const cls=ids.slice(i,i+n).map(id=>lookup('classes',id));
   out+=`<section class="print-page ${cls.length===1?'single':''}"><h1>${h(db.meta.school)} · ${fmt(dt)} · ${days[new Date(dt+'T12:00:00').getDay()]}</h1><table><thead><tr><th>№</th>${cls.map(c=>`<th>${h(c.name)}</th>`).join('')}</tr></thead><tbody>${Array.from({length:max},(_,j)=>j+1).map(s=>`<tr><td>${s}</td>${cls.map(c=>`<td>${ls.filter(x=>x.classId===c.id&&x.slot===s).map(l=>`<div class="print-card"><strong>${l.cancelled?'ОТМЕНА · ':''}${h(subjectName(l))}</strong>${l.groupName?`<small>${h(l.groupName)}</small>`:''}<small>${h(short(teacherName(l.teacherId)))} · ${h(l.roomId?roomName(l.roomId).replace(/\s*\(.*/,''):'')}</small></div>`).join('')||'—'}</td>`).join('')}</tr>`).join('')}</tbody></table><p class="print-footer">Рабочая копия · ${db.meta.demo?'Демонстрационные данные · ':''}Изменения включены · Группа страниц ${Math.floor(i/n)+1} из ${Math.ceil(ids.length/n)}</p></section>`;

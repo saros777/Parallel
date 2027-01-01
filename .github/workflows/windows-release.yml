@@ -180,13 +180,13 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if (-not $env:PARALLEL_PORTABLE_ARM_SHA256) { throw 'Portable Windows 11 Arm verification result missing' }
-          $previous = Join-Path $env:RUNNER_TEMP 'Parallel-5.4.55-x64.msi'
-          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/saros777/Parallel/0851cb018e244cce31cae074b9d25245b0b68cc5/releases/5.4.55/Parallel-5.4.55-x64.msi' -OutFile $previous
-          if ((Get-FileHash -LiteralPath $previous).Hash -ne '03b5343ebcb1abe9d53eb435b72d8c7599f12ce81a924e6526a0c11ba44f4e39') {
+          $previous = Join-Path $env:RUNNER_TEMP 'Parallel-5.4.56-x64.msi'
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/saros777/Parallel/970a3e0762425553d29102ecaed32a9eeeccbc4f/releases/5.4.56/Parallel-5.4.56-x64.msi' -OutFile $previous
+          if ((Get-FileHash -LiteralPath $previous).Hash -ne '4ad9f2e69ce8d765dc92516ef01868345e6f48a18cd7fb8c11c6eb577b6acb5b') {
             throw 'Unexpected SHA256 for the previous verified installer'
           }
           $env:PARALLEL_TEST_UPGRADE_FROM = $previous
-          $env:PARALLEL_TEST_UPGRADE_SHORTCUT = 'Параллель 5.4.55'
+          $env:PARALLEL_TEST_UPGRADE_SHORTCUT = 'Параллель 5.4.56'
           try { ./qa/windows-install.ps1 }
           catch {
             $detail = ($_.ToString() + ' ' + $_.ScriptStackTrace) -replace '[\r\n]+',' '
@@ -208,13 +208,13 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
-          $output = Join-Path $PWD 'releases/5.4.56'
+          $output = Join-Path $PWD 'releases/5.4.57'
           New-Item -ItemType Directory -Force $output | Out-Null
-          Copy-Item 'Исходный код/dist/Parallel-5.4.56-x64.msi' $output
-          Copy-Item 'Исходный код/dist/Parallel-5.4.56-Verification.json' $output
+          Copy-Item 'Исходный код/dist/Parallel-5.4.57-x64.msi' $output
+          Copy-Item 'Исходный код/dist/Parallel-5.4.57-Verification.json' $output
           # The release branch only receives the verified output files.
           # The publishing token does not change GitHub workflow definitions.
-          $verified = Join-Path $env:RUNNER_TEMP 'parallel-verified-release-554'
+          $verified = Join-Path $env:RUNNER_TEMP 'parallel-verified-release-557'
           Move-Item -LiteralPath $output -Destination $verified
           git fetch origin refs/heads/codex/parallel-5.4-files
           if ($LASTEXITCODE -ne 0) { throw 'Could not read previous verified release history' }
@@ -224,11 +224,11 @@ jobs:
           Get-ChildItem -LiteralPath $verified -File | Copy-Item -Destination $output
           Get-ChildItem $output -File | Where-Object Name -notlike '*-SHA256.txt' | Sort-Object Name | ForEach-Object {
             "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
-          } | Set-Content -LiteralPath "$output/Parallel-5.4.56-SHA256.txt" -Encoding utf8NoBOM
+          } | Set-Content -LiteralPath "$output/Parallel-5.4.57-SHA256.txt" -Encoding utf8NoBOM
           git config user.name 'Parallel build verification'
           git config user.email 'build-verification@users.noreply.github.com'
-          git add releases/5.4.56
-          git commit -m 'Publish Windows-tested MSI 5.4.56'
+          git add releases/5.4.57
+          git commit -m 'Publish Windows-tested MSI 5.4.57'
           if ($LASTEXITCODE -ne 0) { throw 'Verified output commit failed' }
           $pushOutput = git push origin HEAD:refs/heads/codex/parallel-5.4-files 2>&1
           $pushExit = $LASTEXITCODE

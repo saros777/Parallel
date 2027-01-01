@@ -12,7 +12,7 @@ const prefs={orientation:'portrait',margin:5,font:10,view:'classes',layout:'shee
 const classes=Array.from({length:25},(_,i)=>({id:'c'+i,name:String(i+1)+'а'}));
 const lesson={id:'lesson',classId:'c0',slot:1,roomId:'r12',profileAudience:[]};
 const doc=WordExport.build({
- school:'Тест',date:'2026-09-07',groups:[{name:'Все',classes}],rows:[lesson],prefs,
+ school:'Тест',lessonsPerDay:8,date:'2026-09-07',groups:[{name:'Все',classes}],rows:[lesson],prefs,
  subject:()=>'м',teacher:()=>'',className:()=>'',room:()=>'12',groupLabel:x=>x,
  profileLines:rows=>rows.length?[{lesson:rows[0],start:0,span:1,lanes:3},{lesson:null,start:1,span:1,lanes:3},{lesson:null,start:2,span:1,lanes:3}]:[]
 });
