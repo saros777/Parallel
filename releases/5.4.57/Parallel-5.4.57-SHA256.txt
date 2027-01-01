@@ -1,2 +1,4 @@
-18a5332b005af8d81ff6290bcbc1d562161e46aa5de00a9589fd9a1d0910e53f  Parallel-5.4.57-Verification.json
+da6fe345e87e393c984e79eba9bf47a51bfb79e14b926d6dfa0208ad83f86fe7  Parallel-5.4.57-android.apk
 c17aec3eb26d6830df479142cc7adf5803821ae8fd8566ee581689e4857f70fd  Parallel-5.4.57-x64.msi
+18a5332b005af8d81ff6290bcbc1d562161e46aa5de00a9589fd9a1d0910e53f  Parallel-5.4.57-Verification.json
+fd9142843c693a7769063b63592e2749a075fb3aebd8e8541300be8e015f8913  Parallel-5.4.57-Android-Verification.json
