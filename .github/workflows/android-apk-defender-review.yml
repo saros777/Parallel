@@ -1,4 +1,4 @@
-name: Signed Android 5.4.56 security review
+name: Signed Android 5.4.57 security review
 on:
   push:
     branches: [codex/android-apk-security-review]
@@ -19,7 +19,7 @@ jobs:
         with:
           persist-credentials: false
           path: source
-          ref: afd2b312b4b610483e524a025042f4931a2a05b8
+          ref: abcd2c8c61e0f8961c028f060d5a07fee9f67d93
       - name: Reproduce the locally signed APK and verify its byte-for-byte identity
         shell: bash
         run: |
@@ -42,20 +42,20 @@ jobs:
           import bsdiff4
           directory = Path(sys.argv[1])
           aligned = (directory / "unsigned.apk").read_bytes()
-          expected_unsigned = "8833da3110b530ae612fb9bebeb2b46c0ee89d1edd8d22a72ca4558df018c4ac"
+          expected_unsigned = "b14d0a2805cdbbc70bbe43951cdb857446836df944ca1cafeba8c28d14232bb6"
           if hashlib.sha256(aligned).hexdigest() != expected_unsigned:
               print(f"Aligned APK SHA-256: {hashlib.sha256(aligned).hexdigest()}", file=sys.stderr)
-          signing_delta = Path("verification/android-verification/android-5.4.56-signing.patch").read_bytes()
+          signing_delta = Path("verification/android-verification/android-5.4.57-signing.patch").read_bytes()
           signed = bsdiff4.patch(aligned, signing_delta)
-          if hashlib.sha256(signed).hexdigest() != "0ee15a48cfc00ef85b6e1a151b27b081cff3bd814ad739137bc9ac75a78b290b":
+          if hashlib.sha256(signed).hexdigest() != "da6fe345e87e393c984e79eba9bf47a51bfb79e14b926d6dfa0208ad83f86fe7":
               raise SystemExit("The candidate does not match the exact signed release APK")
-          (directory / "Parallel-5.4.56-android.apk").write_bytes(signed)
+          (directory / "Parallel-5.4.57-android.apk").write_bytes(signed)
           PY
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/Parallel-5.4.56-android.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/Parallel-5.4.57-android.apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: apk-for-defender
-          path: ${{ runner.temp }}/Parallel-5.4.56-android.apk
+          path: ${{ runner.temp }}/Parallel-5.4.57-android.apk
           retention-days: 1
   scan:
     needs: build
@@ -109,13 +109,13 @@ jobs:
           if (-not $scanner) { throw 'Defender scan command unavailable' }
           $folder = Join-Path $env:RUNNER_TEMP 'parallel-apk-review'
           New-Item -Type Directory -Path $folder | Out-Null
-          $candidate = 'Parallel-5.4.56-android.apk'
-          $sourceUrl = 'https://raw.githubusercontent.com/saros777/Parallel/codex/parallel-5.4-files/releases/5.4.56/Parallel-5.4.56-android.apk'
+          $candidate = 'Parallel-5.4.57-android.apk'
+          $sourceUrl = 'https://raw.githubusercontent.com/saros777/Parallel/codex/parallel-5.4-files/releases/5.4.57/Parallel-5.4.57-android.apk'
           $samples = @(
             @{
               File = $candidate
               Url = $sourceUrl
-              SHA256 = '0ee15a48cfc00ef85b6e1a151b27b081cff3bd814ad739137bc9ac75a78b290b'
+              SHA256 = 'da6fe345e87e393c984e79eba9bf47a51bfb79e14b926d6dfa0208ad83f86fe7'
             }
           )
           Add-Type -TypeDefinition @'
@@ -209,12 +209,12 @@ jobs:
           $started = (Get-Date).AddSeconds(-2)
           try {
             $entries = @($zip.Entries | Where-Object FullName -CEQ 'assets/app.js')
-            if ($entries.Count -ne 1 -or $entries[0].Length -ne 53167) { throw 'Unexpected app.js in the signed APK' }
+            if ($entries.Count -ne 1 -or $entries[0].Length -ne 53260) { throw 'Unexpected app.js in the signed APK' }
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $script)
           } finally {
             $zip.Dispose()
           }
-          $expected = '1d75f6a4ad410ecb4848f0e48ac465c0ccd9e4a0542ffb4620d2cf27dae273a6'
+          $expected = '6518bdafc370d0afc1d7ea9b96902d98af600d7314d329cdc8c9a05fcfcb83fa'
           if ((Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash -ne $expected) { throw 'Unexpected JavaScript checksum' }
           Set-Content -LiteralPath $script -Stream Zone.Identifier -Value @('[ZoneTransfer]', 'ZoneId=3', "HostUrl=$sourceUrl")
           & $scanner -Scan -ScanType 3 -File $script | Out-Host
@@ -243,7 +243,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          ref: afd2b312b4b610483e524a025042f4931a2a05b8
+          ref: abcd2c8c61e0f8961c028f060d5a07fee9f67d93
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: apk-for-defender
@@ -277,7 +277,7 @@ jobs:
           disk.dataPartition.size=4G
           AVD
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx parallel34
-      - name: Install 5.4.55 and verify an in-place update with the released signing key
+      - name: Install 5.4.56 and verify an in-place update with the released signing key
         run: |
           set -euo pipefail
           adb start-server
@@ -295,11 +295,11 @@ jobs:
           adb shell settings put global animator_duration_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell dumpsys webviewupdate | sed -n "1,15p"
-          old="$RUNNER_TEMP/Parallel-5.4.55-android.apk"
-          curl -fsSL 'https://raw.githubusercontent.com/saros777/Parallel/0851cb018e244cce31cae074b9d25245b0b68cc5/releases/5.4.55/Parallel-5.4.55-android.apk' -o "$old"
-          printf '%s  %s\n' f9aedf8a66cbd359da2d066213da05b23cd69f77b1306e2f3ed25ae025c0cccf "$old" | sha256sum --check
+          old="$RUNNER_TEMP/Parallel-5.4.56-android.apk"
+          curl -fsSL 'https://raw.githubusercontent.com/saros777/Parallel/970a3e0762425553d29102ecaed32a9eeeccbc4f/releases/5.4.56/Parallel-5.4.56-android.apk' -o "$old"
+          printf '%s  %s\n' 0ee15a48cfc00ef85b6e1a151b27b081cff3bd814ad739137bc9ac75a78b290b "$old" | sha256sum --check
           adb install "$old"
-          export PARALLEL_UPGRADE_APK="$RUNNER_TEMP/apk-for-upgrade/Parallel-5.4.56-android.apk"
+          export PARALLEL_UPGRADE_APK="$RUNNER_TEMP/apk-for-upgrade/Parallel-5.4.57-android.apk"
           python3 - <<'PY'
           from pathlib import Path
           p = Path("android/test_emulator.py")
@@ -309,9 +309,9 @@ jobs:
           updated = original.splitlines()[0] + """
               adb("install", "-r", os.environ["PARALLEL_UPGRADE_APK"])
               version = shell("dumpsys", "package", APP)
-              if "versionName=5.4.56" not in version:
-                  raise RuntimeError("The release APK did not update 5.4.55")
-              print("PASS — installed signed Android 5.4.56 over signed Android 5.4.55")
+              if "versionName=5.4.57" not in version:
+                  raise RuntimeError("The release APK did not update 5.4.56")
+              print("PASS — installed signed Android 5.4.57 over signed Android 5.4.56")
           """ + original.splitlines()[1]
           assert script.count(original) == 1
           p.write_text(script.replace(original, updated))
