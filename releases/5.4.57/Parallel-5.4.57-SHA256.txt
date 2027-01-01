@@ -1,0 +1,2 @@
+18a5332b005af8d81ff6290bcbc1d562161e46aa5de00a9589fd9a1d0910e53f  Parallel-5.4.57-Verification.json
+c17aec3eb26d6830df479142cc7adf5803821ae8fd8566ee581689e4857f70fd  Parallel-5.4.57-x64.msi
